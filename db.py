@@ -61,7 +61,7 @@ def init_db():
                 display_name TEXT NOT NULL,
                 emoji TEXT,
                 bio TEXT,
-                is_active INT DEFAULT 1,
+                is_active BOOLEAN DEFAULT TRUE,
                 gender TEXT,
                 age INTEGER,
                 department TEXT,
@@ -537,6 +537,22 @@ def init_db():
                 conn.commit()
             except Exception as e:
                 logger.warning(f"Could not alter rejected_by_admin to BIGINT: {e}")
+                conn.rollback()
+
+            # PostgreSQL code writes booleans to is_active; older fresh DBs created it as INT
+            try:
+                cursor.execute(
+                    "SELECT data_type FROM information_schema.columns "
+                    "WHERE table_name = 'user_profiles' AND column_name = 'is_active'"
+                )
+                row = cursor.fetchone()
+                if row and row[0] != 'boolean':
+                    cursor.execute('ALTER TABLE user_profiles ALTER COLUMN is_active DROP DEFAULT')
+                    cursor.execute('ALTER TABLE user_profiles ALTER COLUMN is_active TYPE BOOLEAN USING is_active::int <> 0')
+                    cursor.execute('ALTER TABLE user_profiles ALTER COLUMN is_active SET DEFAULT TRUE')
+                conn.commit()
+            except Exception as e:
+                logger.error(f"Failed to convert user_profiles.is_active to BOOLEAN: {e}")
                 conn.rollback()
 
             # Tables that migrations.py only creates for SQLite

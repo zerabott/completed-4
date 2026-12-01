@@ -418,6 +418,9 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     user = update.effective_user
     chat = update.effective_chat
     
+    # Save the user first so later actions (confessions, comments) never hit a missing users row
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
+    
     # In private chat, require that the user is a member of the channel before continuing
     if chat.type == "private":
         if time.time() - _channel_member_seen.get(user.id, 0) < CHANNEL_MEMBER_CACHE_SECONDS:
@@ -483,9 +486,6 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"📝 Chat Title: {chat.title}")
         print(f"🔧 Chat Type: {chat.type}")
         print(f"" + "=" * 50 + "\n")
-    
-    # Use async database operation to prevent blocking
-    await add_user_async(user.id, user.username, user.first_name, user.last_name)
     
     # Check for deep links (e.g., /start comment_123, /start view_123)
     if context.args:
@@ -1959,6 +1959,9 @@ async def confession_review_callback(update: Update, context: ContextTypes.DEFAU
     context.user_data.pop('pending_confession', None)
     context.user_data.pop('state', None)
     await query.edit_message_reply_markup(reply_markup=None)
+    
+    user = query.from_user
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
     
     content = pending['content']
     category = pending['category']
@@ -3697,6 +3700,9 @@ async def comment_review_callback(update: Update, context: ContextTypes.DEFAULT_
     context.user_data.pop('pending_comment', None)
     context.user_data.pop('state', None)
     await query.edit_message_reply_markup(reply_markup=None)
+    
+    user = query.from_user
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
     
     content = pending['content']
     post_id = pending['post_id']

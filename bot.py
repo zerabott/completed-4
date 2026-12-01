@@ -334,7 +334,7 @@ async def clear_user_context(context):
         'state', 'confession_content', 'selected_category', 
         'comment_post_id', 'comment_content', 'admin_action',
         'viewing_post_id', 'reply_to_comment_id', 'current_page',
-        'contact_admin_message', 'pending_confession', 'pending_comment',
+        'contact_admin_message', 'pending_confession', 'pending_comment', 'edit_poll_options',
         # Profile & contact system
         'profile_state', 'profile_draft', 'profile_chat_partner', 'profile_contact_id',
         # Cleanup tracking
@@ -607,6 +607,9 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     
     # Handle confession submission (text or media); a new message while
     # reviewing replaces the draft
+    if state == 'adding_poll':
+        await handle_poll_options_input(update, context)
+        return
     if state in ('writing_confession', 'confirming_confession'):
         await handle_confession_submission(update, context)
         return
@@ -1869,19 +1872,14 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
         'media_type': media_type,
         'media_file_id': media_file_id,
         'caption': caption,
+        'poll_options': context.user_data.pop('edit_poll_options', None),
     }
     context.user_data['pending_confession'] = pending
     context.user_data['state'] = 'confirming_confession'
     
     await update.message.reply_text(
         build_confession_preview(pending),
-        reply_markup=InlineKeyboardMarkup([
-            [
-                InlineKeyboardButton("✅ Submit", callback_data=f"confess_submit_{pending['id']}"),
-                InlineKeyboardButton("✏️ Edit", callback_data=f"confess_edit_{pending['id']}"),
-            ],
-            [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{pending['id']}", style="danger")],
-        ]),
+        reply_markup=confession_preview_markup(pending),
         parse_mode="HTML",
     )
 
@@ -1903,7 +1901,57 @@ def build_confession_preview(pending, status=None):
             body = body[:CONFESSION_PREVIEW_LIMIT] + "…"
         lines.append("")
         lines.append(f"<blockquote>{html_escape(body)}</blockquote>")
+    if pending.get('poll_options'):
+        lines.append("")
+        lines.append("📊 <b>Poll:</b>")
+        lines.extend(f"◦ {html_escape(option)}" for option in pending['poll_options'])
     return "\n".join(lines)
+
+def confession_preview_markup(pending):
+    draft_id = pending['id']
+    if pending.get('poll_options'):
+        poll_row = [
+            InlineKeyboardButton("📊 Edit Poll", callback_data=f"confess_poll_{draft_id}"),
+            InlineKeyboardButton("✕ Remove Poll", callback_data=f"confess_nopoll_{draft_id}"),
+        ]
+    else:
+        poll_row = [InlineKeyboardButton("📊 Add Poll", callback_data=f"confess_poll_{draft_id}")]
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Submit", callback_data=f"confess_submit_{draft_id}", style="success"),
+            InlineKeyboardButton("✏️ Edit", callback_data=f"confess_edit_{draft_id}"),
+        ],
+        poll_row,
+        [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{draft_id}", style="danger")],
+    ])
+
+async def handle_poll_options_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Read the poll options typed while reviewing a confession"""
+    from polls import parse_poll_options
+    pending = context.user_data.get('pending_confession')
+    text = update.message.text
+    if text and is_button_text(text):
+        await clear_user_context(context)
+        await show_menu(update, context, "🏠 Confession cancelled. Returned to main menu.")
+        return
+    if not pending:
+        context.user_data.pop('state', None)
+        await show_menu(update, context, "⌛ Your draft expired. Start a new confession from the menu.")
+        return
+    if not text:
+        await update.message.reply_text("❗ Send the poll options as text, one per line.")
+        return
+    options, error = parse_poll_options(text)
+    if error:
+        await update.message.reply_text(f"❗ {error}")
+        return
+    pending['poll_options'] = options
+    context.user_data['state'] = 'confirming_confession'
+    await update.message.reply_text(
+        build_confession_preview(pending),
+        reply_markup=confession_preview_markup(pending),
+        parse_mode="HTML",
+    )
 
 async def send_main_menu(context, chat_id, user_id, text):
     menu = MAIN_MENU.copy()
@@ -1939,8 +1987,47 @@ async def confession_review_callback(update: Update, context: ContextTypes.DEFAU
         await send_main_menu(context, chat_id, user_id, "🏠 Confession cancelled. Returned to main menu.")
         return
     
+    if action == "poll":
+        from polls import POLL_MIN_OPTIONS, POLL_MAX_OPTIONS
+        context.user_data['state'] = 'adding_poll'
+        await query.edit_message_text(
+            build_confession_preview(pending, "📊 Adding a poll. Send the options below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"📊 Send {POLL_MIN_OPTIONS} to {POLL_MAX_OPTIONS} poll options, one per line. For example:\n\n"
+                "Tell them\nDon't tell them\nWait a bit"
+            ),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("↩️ Back to preview", callback_data=f"confess_back_{pending['id']}")
+            ]]),
+        )
+        return
+    
+    if action == "back":
+        context.user_data['state'] = 'confirming_confession'
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=build_confession_preview(pending),
+            reply_markup=confession_preview_markup(pending),
+            parse_mode="HTML",
+        )
+        return
+    
+    if action == "nopoll":
+        pending.pop('poll_options', None)
+        await query.edit_message_text(
+            build_confession_preview(pending),
+            reply_markup=confession_preview_markup(pending),
+            parse_mode="HTML",
+        )
+        return
+    
     if action == "edit":
         context.user_data.pop('pending_confession', None)
+        context.user_data['edit_poll_options'] = pending.get('poll_options')
         context.user_data['state'] = 'writing_confession'
         await query.edit_message_text(
             build_confession_preview(pending, "✏️ Editing. Send the new version below."), parse_mode="HTML"
@@ -1985,6 +2072,13 @@ async def confession_review_callback(update: Update, context: ContextTypes.DEFAU
         await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
         return
     
+    if pending.get('poll_options'):
+        from polls import save_poll
+        try:
+            await AsyncDBWrapper.run_sync(save_poll, post_id, pending['poll_options'])
+        except Exception as e:
+            logger.error(f"Failed to save poll for post {post_id}: {e}")
+    
     await query.edit_message_text(
         build_confession_preview(pending, "✅ Submitted for review."), parse_mode="HTML"
     )
@@ -2023,6 +2117,15 @@ async def send_to_admins_for_approval(context, post_id, content, category, user_
         admin_text += f"\n*Type:* {media_emoji} {escape_markdown_text(media_type.title())}"
     
     admin_text += f"\n\n*Content:*\n{escape_markdown_text(content)}"
+    
+    try:
+        from polls import get_poll_options
+        poll_options = await AsyncDBWrapper.run_sync(get_poll_options, post_id)
+    except Exception as e:
+        logger.error(f"Failed to load poll for post {post_id}: {e}")
+        poll_options = None
+    if poll_options:
+        admin_text += "\n\n📊 *Poll:*\n" + "\n".join(f"◦ {escape_markdown_text(o)}" for o in poll_options)
     
     keyboard = [
         [
@@ -6092,6 +6195,54 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 """
     
     await update.message.reply_text(admin_text, parse_mode="MarkdownV2")
+
+async def start_background_tasks(application):
+    from weekly_top import weekly_top_scheduler
+    application.bot_data['weekly_top_task'] = asyncio.create_task(
+        weekly_top_scheduler(application.bot, CHANNEL_ID)
+    )
+
+async def top5_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Preview this week's Top 5 (admins only)"""
+    if update.message.from_user.id not in ADMIN_IDS:
+        await update.message.reply_text("❗ You are not authorized to use admin commands.")
+        return
+    from weekly_top import get_weekly_top, build_weekly_top_message
+    posts = await AsyncDBWrapper.run_sync(get_weekly_top)
+    if not posts:
+        await update.message.reply_text(
+            "🏆 No confessions with comments, likes or poll votes in the last 7 days yet."
+        )
+        return
+    await update.message.reply_text(
+        build_weekly_top_message(posts, CHANNEL_ID)
+        + "\n\n<i>Preview. This is posted to the channel automatically every week.</i>",
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("📢 Post to channel now", callback_data="top5_post", style="primary")
+        ]]),
+    )
+
+async def top5_post_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query.from_user.id not in ADMIN_IDS:
+        await query.answer("Admins only.")
+        return
+    await query.answer()
+    from weekly_top import post_weekly_top
+    try:
+        count = await post_weekly_top(context.bot, CHANNEL_ID)
+    except Exception as e:
+        logger.error(f"Failed to post weekly top: {e}")
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(chat_id=query.message.chat_id, text=f"❗ Could not post to the channel: {e}")
+        return
+    await query.edit_message_reply_markup(reply_markup=None)
+    await context.bot.send_message(
+        chat_id=query.message.chat_id,
+        text=f"✅ Posted the Top {count} to the channel." if count else "🏆 Nothing to post yet.",
+    )
 
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /stats command for administrators"""
@@ -10811,6 +10962,10 @@ def main():
     
     # Initialize database
     init_db()
+    from polls import init_poll_tables
+    from weekly_top import init_weekly_top_table
+    init_poll_tables()
+    init_weekly_top_table()
     
     # Run database migrations
     logger.info("Running database migrations...")
@@ -10854,6 +11009,7 @@ def main():
         .token(BOT_TOKEN)
         .request(request)
         .concurrent_updates(256)
+        .post_init(start_background_tasks)
         .build()
     )
     
@@ -10874,6 +11030,7 @@ def main():
     application.add_handler(CommandHandler("unblock", handle_telegram_errors(unblock_command)))
     application.add_handler(CommandHandler("blocked", handle_telegram_errors(blocked_command)))
     application.add_handler(CommandHandler("broadcast", handle_telegram_errors(broadcast_command)))
+    application.add_handler(CommandHandler("top5", handle_telegram_errors(top5_command)))
     # Add media handlers before text handler (more specific handlers first)
     application.add_handler(MessageHandler(filters.PHOTO, handle_telegram_errors(handle_menu_choice)))
     application.add_handler(MessageHandler(filters.VIDEO, handle_telegram_errors(handle_menu_choice)))
@@ -10890,6 +11047,9 @@ def main():
     
     # Add ranking callback handler BEFORE the general callback handler
     application.add_handler(CallbackQueryHandler(enhanced_ranking_callback_handler, pattern=r"^(enhanced_|leaderboard_|ranking_|achievement_|missing_achievements|rank_)"))
+    from polls import handle_poll_vote
+    application.add_handler(CallbackQueryHandler(handle_telegram_errors(handle_poll_vote), pattern=r"^pollv_"))
+    application.add_handler(CallbackQueryHandler(handle_telegram_errors(top5_post_callback), pattern=r"^top5_post$"))
     application.add_handler(CallbackQueryHandler(handle_telegram_errors(callback_handler)))
     
     # Log bot startup

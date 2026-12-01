@@ -124,6 +124,8 @@ async def update_channel_message(context, post_id: int, new_content: str, catego
                     [InlineKeyboardButton("💬 Add Comment", url=f"https://t.me/{bot_username_clean}?start=comment_{post_id}")],
                     [InlineKeyboardButton("👀 See Comments", url=f"https://t.me/{bot_username_clean}?start=view_{post_id}")]
                 ]
+                from polls import build_poll_rows
+                keyboard = (await AsyncDBWrapper.run_sync(build_poll_rows, post_id)) + keyboard
                 reply_markup = InlineKeyboardMarkup(keyboard)
                 
                 await context.bot.edit_message_text(
@@ -375,6 +377,9 @@ async def admin_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
                         )
                     ]
                 ]
+            if not is_sensitive:
+                from polls import build_poll_rows
+                keyboard = (await AsyncDBWrapper.run_sync(build_poll_rows, post_id)) + keyboard
             reply_markup = InlineKeyboardMarkup(keyboard)
             
             # Test channel access first

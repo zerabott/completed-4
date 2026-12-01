@@ -256,11 +256,11 @@ async def send_trending_media_post(context, chat_id, post, reply_markup=None, st
     )
 
 # Main menu button labels
-BTN_CONFESS = "✦ Confess / Ask"
-BTN_PROFILE = "◉ My Profile"
-BTN_RANK = "◆ My Rank"
+BTN_CONFESS = "✎ Confess / Ask"
+BTN_PROFILE = "웃 My Profile"
+BTN_RANK = "▂▄▆ My Rank"
 BTN_STATS = "◔ My Stats"
-BTN_CONTACT = "➤ Contact Admin"
+BTN_CONTACT = "⍰ Contact Admin"
 BTN_HELP = "ⓘ Help & About"
 BTN_ADMIN = "⌘ Admin Dashboard"
 
@@ -286,6 +286,10 @@ LEGACY_MENU_LABELS = {
     "💌 Contact Admin": BTN_CONTACT,
     "💡 Help & About": BTN_HELP,
     "🛠️ Admin Dashboard": BTN_ADMIN,
+    "✦ Confess / Ask": BTN_CONFESS,
+    "◉ My Profile": BTN_PROFILE,
+    "◆ My Rank": BTN_RANK,
+    "➤ Contact Admin": BTN_CONTACT,
 }
 
 CANCEL_BUTTON = "🚫 Cancel"

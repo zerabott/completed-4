@@ -334,7 +334,7 @@ async def clear_user_context(context):
         'state', 'confession_content', 'selected_category', 
         'comment_post_id', 'comment_content', 'admin_action',
         'viewing_post_id', 'reply_to_comment_id', 'current_page',
-        'contact_admin_message', 'pending_confession',
+        'contact_admin_message', 'pending_confession', 'pending_comment',
         # Profile & contact system
         'profile_state', 'profile_draft', 'profile_chat_partner', 'profile_contact_id',
         # Cleanup tracking
@@ -610,7 +610,7 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if state in ('writing_confession', 'confirming_confession'):
         await handle_confession_submission(update, context)
         return
-    elif state == 'writing_comment':
+    elif state in ('writing_comment', 'confirming_comment'):
         await handle_comment_submission(update, context)
         return
     elif state == 'contacting_admin':
@@ -3247,9 +3247,10 @@ async def show_sensitive_confession(update: Update, context: ContextTypes.DEFAUL
         await update.message.reply_text(caption_text, reply_markup=reply_markup, parse_mode="MarkdownV2")
 
 
-async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_TYPE, post_id: int):
+async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_TYPE, post_id: int, send_new: bool = False):
     """Show post with comment and view options (from recent posts list) - supports media"""
-    query = update.callback_query
+    # send_new: post a new message instead of editing the callback's message
+    query = None if send_new else update.callback_query
     if query:
         await query.answer()
     
@@ -3266,7 +3267,7 @@ async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_T
         if query:
             await query.edit_message_text(message_text)
         else:
-            await update.message.reply_text(message_text)
+            await context.bot.send_message(update.effective_chat.id, message_text)
         return
     
     content = post[1]
@@ -3347,7 +3348,7 @@ Choose what you'd like to do:"""
                         parse_mode="MarkdownV2"
                     )
                 else:
-                    await update.message.reply_text(
+                    await context.bot.send_message(update.effective_chat.id, 
                         caption_text,
                         reply_markup=reply_markup,
                         parse_mode="MarkdownV2"
@@ -3363,7 +3364,7 @@ Choose what you'd like to do:"""
                     parse_mode="MarkdownV2"
                 )
             else:
-                await update.message.reply_text(
+                await context.bot.send_message(update.effective_chat.id, 
                     caption_text,
                     reply_markup=reply_markup,
                     parse_mode="MarkdownV2"
@@ -3377,7 +3378,7 @@ Choose what you'd like to do:"""
                 parse_mode="MarkdownV2"
             )
         else:
-            await update.message.reply_text(
+            await context.bot.send_message(update.effective_chat.id, 
                 caption_text,
                 reply_markup=reply_markup,
                 parse_mode="MarkdownV2"
@@ -3618,13 +3619,100 @@ async def handle_comment_submission(update: Update, context: ContextTypes.DEFAUL
     reply_to_comment_id = context.user_data.get('reply_to_comment_id')
     user_id = update.message.from_user.id
     
-    # Import the new function that awards points
+    # Let the user review the comment before it is posted
+    pending = {
+        'id': secrets.token_hex(4),
+        'content': content,
+        'post_id': post_id,
+        'reply_to_comment_id': reply_to_comment_id,
+    }
+    context.user_data['pending_comment'] = pending
+    context.user_data['state'] = 'confirming_comment'
+    
+    await update.message.reply_text(
+        build_comment_preview(pending),
+        reply_markup=InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Post", callback_data=f"cmtrev_submit_{pending['id']}"),
+                InlineKeyboardButton("✏️ Edit", callback_data=f"cmtrev_edit_{pending['id']}"),
+            ],
+            [InlineKeyboardButton("🚫 Cancel", callback_data=f"cmtrev_cancel_{pending['id']}")],
+        ]),
+        parse_mode="HTML",
+    )
+
+def build_comment_preview(pending, status=None):
+    """HTML preview of a draft comment; `status` replaces the review hint."""
+    from html import escape as html_escape
+    kind = "reply" if pending.get('reply_to_comment_id') else "comment"
+    lines = [f"<b>👀 Review your {kind}</b>"]
+    lines.append(f"<i>{html_escape(status)}</i>" if status else
+                 "<i>Nothing is posted until you tap Post.</i>")
+    lines.append("")
+    lines.append(f"<blockquote>{html_escape(pending['content'])}</blockquote>")
+    return "\n".join(lines)
+
+async def comment_review_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Post / Edit / Cancel on a comment preview"""
+    query = update.callback_query
+    action, _, draft_id = query.data[len("cmtrev_"):].partition("_")
+    user_id = query.from_user.id
+    chat_id = update.effective_chat.id
+    pending = context.user_data.get('pending_comment')
+    
+    if not pending or pending.get('id') != draft_id:
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="⌛ This preview is outdated. Use the latest preview, or open the post again to comment.",
+        )
+        return
+    
+    if action == "cancel":
+        await clear_user_context(context)
+        await query.edit_message_text(
+            build_comment_preview(pending, "🚫 Cancelled. Nothing was posted."), parse_mode="HTML"
+        )
+        await send_main_menu(context, chat_id, user_id, "🏠 Comment cancelled. Returned to main menu.")
+        return
+    
+    if action == "edit":
+        context.user_data.pop('pending_comment', None)
+        context.user_data['state'] = 'writing_comment'
+        await query.edit_message_text(
+            build_comment_preview(pending, "✏️ Editing. Send the new version below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=f"✏️ Send the new version of your {'reply' if pending.get('reply_to_comment_id') else 'comment'} "
+                 f"(max {MAX_COMMENT_LENGTH} characters).",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]),
+        )
+        return
+    
+    if action != "submit":
+        return
+    
+    # Pop first so a double tap can't post twice
+    context.user_data.pop('pending_comment', None)
+    context.user_data.pop('state', None)
+    await query.edit_message_reply_markup(reply_markup=None)
+    
+    content = pending['content']
+    post_id = pending['post_id']
+    reply_to_comment_id = pending['reply_to_comment_id']
+    
     from comments import save_comment_with_points
     comment_id, error = await save_comment_with_points(post_id, content, user_id, context, reply_to_comment_id)
     
     if error:
-        await update.message.reply_text(f"❗ Error saving comment: {error}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❗ Error saving comment: {error}")
+        await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
         return
+    
+    await query.edit_message_text(
+        build_comment_preview(pending, "✅ Posted."), parse_mode="HTML"
+    )
     
     # Update the comment count on the channel message in the background
     try:
@@ -3662,12 +3750,12 @@ async def handle_comment_submission(update: Update, context: ContextTypes.DEFAUL
     
     # Message for normal comment vs. reply
     if reply_to_comment_id:
-        await update.message.reply_text("✅ Your reply was posted successfully!")
+        await context.bot.send_message(chat_id=chat_id, text="✅ Your reply was posted successfully!")
     else:
-        await update.message.reply_text("✅ Comment posted successfully!")
+        await context.bot.send_message(chat_id=chat_id, text="✅ Comment posted successfully!")
     
     # Show the post with options to add more comments or view comments
-    await show_post_with_options(update, context, post_id)
+    await show_post_with_options(update, context, post_id, send_new=True)
 
 # User Stats - FIXED IMPLEMENTATION
 async def my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -4796,6 +4884,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Content type selection
     if data.startswith("content_type_"):
         await content_type_callback(update, context)
+        return
+    
+    # Comment preview buttons
+    if data.startswith("cmtrev_"):
+        await comment_review_callback(update, context)
         return
     
     # Confession preview buttons

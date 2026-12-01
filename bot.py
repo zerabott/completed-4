@@ -255,23 +255,59 @@ async def send_trending_media_post(context, chat_id, post, reply_markup=None, st
         parse_mode="MarkdownV2"
     )
 
-# Menu options (optimized - removed redundant features for better performance)
+# Main menu button labels
+BTN_CONFESS = "✍️ Confess / Ask"
+BTN_PROFILE = "🪪 My Profile"
+BTN_RANK = "🏅 My Rank"
+BTN_STATS = "📈 My Stats"
+BTN_CONTACT = "💌 Contact Admin"
+BTN_HELP = "💡 Help & About"
+BTN_ADMIN = "🛠️ Admin Dashboard"
+
 MAIN_MENU = [
-    ["🙊 Confess/Ask Question", "👤 My Profile"],
-    ["🏆 My Rank", "📊 My Stats"],
-    ["📞 Contact Admin" , "❓ Help/About"]
+    [BTN_CONFESS, BTN_PROFILE],
+    [BTN_RANK, BTN_STATS],
+    [BTN_CONTACT, BTN_HELP]
 ]
+
+# Users who haven't refreshed their keyboard still send the old labels
+LEGACY_MENU_LABELS = {
+    "🙊 Confess/Ask Question": BTN_CONFESS,
+    "👤 My Profile": BTN_PROFILE,
+    "🏆 My Rank": BTN_RANK,
+    "📊 My Stats": BTN_STATS,
+    "📞 Contact Admin": BTN_CONTACT,
+    "❓ Help/About": BTN_HELP,
+    "🔧 Admin Dashboard": BTN_ADMIN,
+}
 
 CANCEL_BUTTON = "🚫 Cancel"
 MENU_BUTTON = "🏠 Main Menu"
 
 # Set of all reply-keyboard button texts so we don't treat them as user content
-BUTTON_TEXTS = {CANCEL_BUTTON, MENU_BUTTON}
+BUTTON_TEXTS = {CANCEL_BUTTON, MENU_BUTTON, BTN_ADMIN}
 for row in MAIN_MENU:
     for item in row:
         BUTTON_TEXTS.add(item)
-# Admin dashboard button is only added for admins at runtime
-BUTTON_TEXTS.add("🔧 Admin Dashboard")
+BUTTON_TEXTS.update(LEGACY_MENU_LABELS)
+
+# Profile avatar choices, shown 4 per row
+AVATAR_OPTIONS = [
+    "🦊", "🐺", "🦉", "🐉",
+    "🐼", "🐯", "🦁", "🐸",
+    "🦄", "🐙", "🦋", "🐝",
+    "👻", "👽", "🤖", "🎃",
+    "🥷", "🧙", "🧛", "🧜",
+    "🌙", "🔥", "🌸", "💎",
+]
+
+
+def build_avatar_keyboard(callback_prefix: str) -> list:
+    """Return inline keyboard rows of avatar buttons using the given callback prefix."""
+    return [
+        [InlineKeyboardButton(a, callback_data=f"{callback_prefix}{a}") for a in AVATAR_OPTIONS[i:i + 4]]
+        for i in range(0, len(AVATAR_OPTIONS), 4)
+    ]
 
 def is_button_text(text: Optional[str]) -> bool:
     """Return True if the given text matches any known button label.
@@ -336,7 +372,7 @@ async def show_menu(update, context, text="What would you like to do next?"):
     menu = MAIN_MENU.copy()
     if user_id and user_id in ADMIN_IDS:
         # Add admin button for admins
-        menu.append(["🔧 Admin Dashboard"])
+        menu.append([BTN_ADMIN])
     
     if update.callback_query:
         try:
@@ -515,6 +551,8 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # Handle text messages
     text = update.message.text
     
+    text = LEGACY_MENU_LABELS.get(text, text)
+
     # Handle cancel button (only for text messages)
     if text and text == CANCEL_BUTTON:
         await show_menu(update, context, "🏠 Returned to main menu.")
@@ -591,7 +629,7 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not text:
         await update.message.reply_text(
             "📷 I can see you sent media! To submit a photo/video confession:\n\n"
-            "1. Use '🙊 Confess/Ask Question' from the menu\n"
+            f"1. Use '{BTN_CONFESS}' from the menu\n"
             "2. Select your categories\n"
             "3. Send your photo/video with optional caption\n\n"
             "Please use the menu buttons below to get started!"
@@ -599,20 +637,20 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     # Handle menu options (text-based) - optimized menu
-    if text == "🙊 Confess/Ask Question":
+    if text == BTN_CONFESS:
         await start_confession_flow(update, context)
-    elif text == "👤 My Profile":
+    elif text == BTN_PROFILE:
         await my_profile_entry(update, context)
-    elif text == "🏆 My Rank":
+    elif text == BTN_RANK:
         await show_enhanced_ranking_menu(update, context)
-    elif text == "📊 My Stats":
+    elif text == BTN_STATS:
         await my_stats(update, context)
-    elif text == "📞 Contact Admin":
+    elif text == BTN_CONTACT:
         await start_contact_admin(update, context)
-    elif text == "❓ Help/About":
+    elif text == BTN_HELP:
         await update.message.reply_text(HELP_TEXT, parse_mode="MarkdownV2")
         await show_menu(update, context)
-    elif text == "🔧 Admin Dashboard":
+    elif text == BTN_ADMIN:
         await admin_dashboard(update, context)
     elif text == MENU_BUTTON:
         await show_menu(update, context, "🏠 Returned to main menu.")
@@ -622,7 +660,7 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Entry point for the "👤 My Profile" menu option."""
+    """Entry point for the My Profile menu option."""
     user = update.effective_user
     profile = (await AsyncDBWrapper.run_sync(get_user_profile, user.id))
 
@@ -633,10 +671,12 @@ async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data['state'] = 'profile_editing'
 
         await update.message.reply_text(
-            "👤 *Create Your Profile*\n\n"
-            "First, choose an anonymous display name that will appear on your profile\\.\n"
-            "It should *not* be your real name to maintain anonymity\\.\n\n"
-            "Send your display name \\(2–32 characters\\):",
+            "🪪 *Create Your Profile*\n"
+            "━━━━━━━━━━━━━━━\n"
+            "*Step 1 of 3 · Name*\n\n"
+            "Pick an anonymous display name for your profile\\.\n"
+            "_Don't use your real name if you want to stay anonymous\\._\n\n"
+            "✏️ Send your display name \\(2–32 characters\\):",
             parse_mode="MarkdownV2",
         )
         return
@@ -646,10 +686,10 @@ async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_profile_overview(update: Update, context: ContextTypes.DEFAULT_TYPE, profile: dict):
     """Show the user's profile summary with action buttons."""
     name_raw = (profile.get('emoji') or '') + ' ' + (profile.get('display_name') or '')
-    name_line = escape_markdown_text(name_raw.strip()) if name_raw.strip() else "(no name)"
+    name_line = escape_markdown_text(name_raw.strip() or "No name")
     bio = profile.get('bio') or ''
     bio_display = escape_markdown_text(bio) if bio else escape_markdown_text("No bio set yet.")
-    status_raw = "🟢 Visible to others" if profile.get('is_active') else "⚪ Hidden (not shown on posts/comments)"
+    status_raw = "🟢 Visible" if profile.get('is_active') else "⚫ Hidden"
     status = escape_markdown_text(status_raw)
 
     # Build details block only with non-empty fields
@@ -663,35 +703,38 @@ async def send_profile_overview(update: Update, context: ContextTypes.DEFAULT_TY
     other = (profile.get('other_info') or '').strip()
 
     if gender:
-        details_lines.append(f"Gender: {escape_markdown_text(gender)}")
+        details_lines.append(f"⚧ Gender: {escape_markdown_text(gender)}")
     if age_val is not None:
-        details_lines.append(f"Age: {escape_markdown_text(str(age_val))}")
+        details_lines.append(f"🎂 Age: {escape_markdown_text(str(age_val))}")
     if department:
-        details_lines.append(f"Department: {escape_markdown_text(department)}")
+        details_lines.append(f"🏛 Department: {escape_markdown_text(department)}")
     if year:
-        details_lines.append(f"Year: {escape_markdown_text(year)}")
+        details_lines.append(f"📚 Year: {escape_markdown_text(year)}")
     if religion:
-        details_lines.append(f"Religion: {escape_markdown_text(religion)}")
+        details_lines.append(f"🕊 Religion: {escape_markdown_text(religion)}")
     if relationship:
-        details_lines.append(f"Relationship: {escape_markdown_text(relationship)}")
+        details_lines.append(f"💞 Relationship: {escape_markdown_text(relationship)}")
     if other:
         short_other = other[:30] + '...' if len(other) > 30 else other
-        details_lines.append(f"Other Info: {escape_markdown_text(short_other)}")
+        details_lines.append(f"📝 Other: {escape_markdown_text(short_other)}")
 
     # Get accepting_contacts status (default to True if not set)
     accepting_contacts = profile.get('accepting_contacts', True)
-    accepting_status = "✅ Accepting" if accepting_contacts else "🚫 Not Accepting"
+    accepting_status = "✅ Open" if accepting_contacts else "🚫 Closed"
+    divider = "━━━━━━━━━━━━━━━"
     
     text = (
-        "👤 *My Profile*\n\n"
-        f"Name: {name_line}\n"
-        f"Bio: {bio_display}\n"
-        f"Visibility: {status}\n"
-        f"Contact Requests: {escape_markdown_text(accepting_status)}"
+        "🪪 *My Profile*\n"
+        f"{divider}\n"
+        f"*{name_line}*\n"
+        f"_{bio_display}_\n"
+        f"{divider}\n"
+        f"👁 Visibility: {status}\n"
+        f"📨 Contact requests: {escape_markdown_text(accepting_status)}"
     )
 
     if details_lines:
-        text += "\n\n*Details:*\n" + "\n".join(details_lines)
+        text += f"\n{divider}\n📋 *Details*\n" + "\n".join(details_lines)
 
     # Main profile buttons: Edit, Previous Chat, Friends, Inbox
     buttons = [
@@ -744,15 +787,20 @@ async def show_profile_edit_menu(update: Update, context: ContextTypes.DEFAULT_T
     profile = (await AsyncDBWrapper.run_sync(get_user_profile, user_id))
     
     text = (
-        "✏️ *Edit Profile*\n\n"
-        "Choose what you\'d like to edit:"
+        "✏️ *Edit Profile*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "What would you like to change?"
     )
     
     buttons = [
-        [InlineKeyboardButton("📝 Name", callback_data="edit_name")],
-        [InlineKeyboardButton("🎭 Avatar", callback_data="edit_emoji")],
-        [InlineKeyboardButton("💬 Bio", callback_data="edit_bio")],
-        [InlineKeyboardButton("📄 Details \\(Optional\\)", callback_data="edit_details")],
+        [
+            InlineKeyboardButton("📝 Name", callback_data="edit_name"),
+            InlineKeyboardButton("🎨 Avatar", callback_data="edit_emoji"),
+        ],
+        [
+            InlineKeyboardButton("💬 Bio", callback_data="edit_bio"),
+            InlineKeyboardButton("📋 Details", callback_data="edit_details"),
+        ],
         [InlineKeyboardButton("🔙 Back", callback_data="back_to_profile")]
     ]
     
@@ -774,35 +822,16 @@ async def show_profile_edit_menu(update: Update, context: ContextTypes.DEFAULT_T
 
 
 async def show_emoji_selection(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Show emoji selection menu with avatar-style emoji options."""
+    """Show the avatar picker when editing an existing profile."""
     text = (
-        "🎭 *Choose Your Avatar*\n\n"
-        "Tap an avatar below that represents your style and mood\\."
+        "🎨 *Choose Your Avatar*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "Tap the one that fits your vibe\\. It shows next to your name\\."
     )
     
-    # Avatar-style emoji options
-    buttons = [
-        [InlineKeyboardButton("🤠", callback_data="emoji_🤠"),
-         InlineKeyboardButton("🤖", callback_data="emoji_🤖"),
-         InlineKeyboardButton("🧙‍♂️", callback_data="emoji_🧙‍♂️")],
-        [InlineKeyboardButton("🧚‍♀️", callback_data="emoji_🧚‍♀️"),
-         InlineKeyboardButton("🧛‍♂️", callback_data="emoji_🧛‍♂️"),
-         InlineKeyboardButton("🧜‍♀️", callback_data="emoji_🧜‍♀️")],
-        [InlineKeyboardButton("🥷", callback_data="emoji_🥷"),
-         InlineKeyboardButton("🤴", callback_data="emoji_🤴"),
-         InlineKeyboardButton("👰", callback_data="emoji_👰")],
-        [InlineKeyboardButton("👨‍🎤", callback_data="emoji_👨‍🎤"),
-         InlineKeyboardButton("👩‍🎤", callback_data="emoji_👩‍🎤"),
-         InlineKeyboardButton("🕺", callback_data="emoji_🕺")],
-        [InlineKeyboardButton("🧘‍♀️", callback_data="emoji_🧘‍♀️"),
-         InlineKeyboardButton("🤸‍♂️", callback_data="emoji_🤸‍♂️"),
-         InlineKeyboardButton("🏄‍♀️", callback_data="emoji_🏄‍♀️")],
-        [InlineKeyboardButton("🦸", callback_data="emoji_🦸"),
-         InlineKeyboardButton("🦹", callback_data="emoji_🦹"),
-         InlineKeyboardButton("🧟‍♂️", callback_data="emoji_🧟‍♂️")],
-        [InlineKeyboardButton("❌", callback_data="emoji_none")],
-        [InlineKeyboardButton("🔙 Back", callback_data="profile_edit_menu")]
-    ]
+    buttons = build_avatar_keyboard("emoji_")
+    buttons.append([InlineKeyboardButton("🚫 No Avatar", callback_data="emoji_none")])
+    buttons.append([InlineKeyboardButton("🔙 Back", callback_data="profile_edit_menu")])
     
     reply_markup = InlineKeyboardMarkup(buttons)
     
@@ -814,34 +843,16 @@ async def show_emoji_selection(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def show_emoji_selection_for_profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Show emoji selection menu during profile creation."""
+    """Show the avatar picker during profile creation."""
     text = (
-        "🎭 *Choose Your Avatar*\n\n"
-        "Tap an avatar below that represents your style and mood\\."
+        "🎨 *Choose Your Avatar*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "*Step 2 of 3 · Avatar*\n\n"
+        "Tap the one that fits your vibe\\. It shows next to your name\\."
     )
     
-    # Avatar-style emoji options
-    buttons = [
-        [InlineKeyboardButton("🤠", callback_data="profile_emoji_🤠"),
-         InlineKeyboardButton("🤖", callback_data="profile_emoji_🤖"),
-         InlineKeyboardButton("🧙‍♂️", callback_data="profile_emoji_🧙‍♂️")],
-        [InlineKeyboardButton("🧚‍♀️", callback_data="profile_emoji_🧚‍♀️"),
-         InlineKeyboardButton("🧛‍♂️", callback_data="profile_emoji_🧛‍♂️"),
-         InlineKeyboardButton("🧜‍♀️", callback_data="profile_emoji_🧜‍♀️")],
-        [InlineKeyboardButton("🥷", callback_data="profile_emoji_🥷"),
-         InlineKeyboardButton("🤴", callback_data="profile_emoji_🤴"),
-         InlineKeyboardButton("👰", callback_data="profile_emoji_👰")],
-        [InlineKeyboardButton("👨‍🎤", callback_data="profile_emoji_👨‍🎤"),
-         InlineKeyboardButton("👩‍🎤", callback_data="profile_emoji_👩‍🎤"),
-         InlineKeyboardButton("🕺", callback_data="profile_emoji_🕺")],
-        [InlineKeyboardButton("🧘‍♀️", callback_data="profile_emoji_🧘‍♀️"),
-         InlineKeyboardButton("🤸‍♂️", callback_data="profile_emoji_🤸‍♂️"),
-         InlineKeyboardButton("🏄‍♀️", callback_data="profile_emoji_🏄‍♀️")],
-        [InlineKeyboardButton("🦸", callback_data="profile_emoji_🦸"),
-         InlineKeyboardButton("🦹", callback_data="profile_emoji_🦹"),
-         InlineKeyboardButton("🧟‍♂️", callback_data="profile_emoji_🧟‍♂️")],
-        [InlineKeyboardButton("❌ No Avatar", callback_data="profile_emoji_none")],
-    ]
+    buttons = build_avatar_keyboard("profile_emoji_")
+    buttons.append([InlineKeyboardButton("🚫 No Avatar", callback_data="profile_emoji_none")])
     
     reply_markup = InlineKeyboardMarkup(buttons)
     
@@ -883,7 +894,7 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
 
     if not profile_state:
         await update.message.reply_text(
-            "❗ Profile editing session expired\\. Use '👤 My Profile' from the menu to start again\\."
+            f"❗ Profile editing session expired. Use '{BTN_PROFILE}' from the menu to start again."
         )
         context.user_data.pop('state', None)
         return
@@ -899,19 +910,7 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
         context.user_data['profile_draft'] = draft
         context.user_data['profile_state'] = 'editing_emoji'
 
-        # Offer a small avatar chooser keyboard plus the ability to type a custom one
-        emoji_keyboard = [
-            ["🤠", "🤖", "🧙‍♂️"],
-            ["🧚‍♀️", "🧛‍♂️", "🧜‍♀️"],
-            ["skip"],  # Matches the text users can type to skip
-        ]
-
-        await update.message.reply_text(
-            "🔹 *Emoji (optional)*\n\n"
-            "Send 1–2 emoji to show next to your name, or tap one below, or type `skip` to continue without an emoji\\.",
-            parse_mode="MarkdownV2",
-            reply_markup=ReplyKeyboardMarkup(emoji_keyboard, resize_keyboard=True, one_time_keyboard=True),
-        )
+        await show_emoji_selection_for_profile(update, context)
         return
 
     # Step 2: emoji (optional)
@@ -935,14 +934,16 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
 
         # Show confirmation summary
         name_raw = (draft.get('emoji') or '') + ' ' + draft.get('display_name', '')
-        name_line = escape_markdown_text(name_raw.strip()) if name_raw.strip() else "(no name)"
+        name_line = escape_markdown_text(name_raw.strip() or "No name")
         bio_display = escape_markdown_text(draft.get('bio') or "No bio set yet.")
 
         summary = (
-            "👤 *Profile Preview*\n\n"
-            f"Name: {name_line}\n"
-            f"Bio: {bio_display}\n\n"
-            "If everything looks good, press *Save*\\."
+            "👀 *Profile Preview*\n"
+            "━━━━━━━━━━━━━━━\n"
+            f"*{name_line}*\n"
+            f"_{bio_display}_\n"
+            "━━━━━━━━━━━━━━━\n"
+            "Looks good? Tap *Save*\\."
         )
 
         keyboard = [
@@ -1222,20 +1223,20 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     other = (profile.get('other_info') or '').strip()
 
     if gender:
-        details_lines.append(f"Gender: {html_escape(gender)}")
+        details_lines.append(f"⚧ Gender: {html_escape(gender)}")
     if age_val is not None:
-        details_lines.append(f"Age: {html_escape(str(age_val))}")
+        details_lines.append(f"🎂 Age: {html_escape(str(age_val))}")
     if department:
-        details_lines.append(f"Department: {html_escape(department)}")
+        details_lines.append(f"🏛 Department: {html_escape(department)}")
     if year:
-        details_lines.append(f"Year: {html_escape(year)}")
+        details_lines.append(f"📚 Year: {html_escape(year)}")
     if religion:
-        details_lines.append(f"Religion: {html_escape(religion)}")
+        details_lines.append(f"🕊 Religion: {html_escape(religion)}")
     if relationship:
-        details_lines.append(f"Relationship: {html_escape(relationship)}")
+        details_lines.append(f"💞 Relationship: {html_escape(relationship)}")
     if other:
         short_other = other[:100] + '...' if len(other) > 100 else other
-        details_lines.append(f"Other Info: {html_escape(short_other)}")
+        details_lines.append(f"📝 Other: {html_escape(short_other)}")
 
     # Basic stats for the profile owner
     if isinstance(stats, dict):
@@ -1262,11 +1263,12 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             rank_info = f"{rank_emoji} <b>{html_escape(rank_name)}</b>\n"
             rank_info += f"💎 <b>{html_escape(str(total_points))}</b> points\n"
 
+    divider = "━━━━━━━━━━━━━━━"
     lines = [
-        "<b>👤 User Profile</b>",
-        "",
-        f"Name: {name_line}",
-        f"Bio: {bio_display}",
+        "<b>🪪 Profile</b>",
+        divider,
+        f"<b>{name_line}</b>",
+        f"<i>{bio_display}</i>",
     ]
     
     # Add rank information if available
@@ -1276,14 +1278,13 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     
     # Add details if any exist
     if details_lines:
-        lines.append("")
-        lines.append("<b>Details:</b>")
+        lines.append(divider)
+        lines.append("<b>📋 Details</b>")
         lines.extend(details_lines)
     
     lines.extend([
-        "",
-        f"📨 Confessions: {conf_count_str}",
-        f"💬 Comments: {comm_count_str}",
+        divider,
+        f"✍️ Confessions: <b>{conf_count_str}</b>   💬 Comments: <b>{comm_count_str}</b>",
     ])
     
     if viewer_id == profile_user_id:
@@ -1359,21 +1360,7 @@ async def handle_profile_chat_message(update: Update, context: ContextTypes.DEFA
     
     # Check if user is trying to use menu commands - allow these to bypass chat state
     text = update.message.text.strip()
-    menu_commands = [
-        "🙊 Confess/Ask Question",
-        "👤 My Profile", 
-        "🏆 My Rank",
-        "📊 My Stats",
-        "🔥 Trending",
-        "⭐ Popular Today",
-        "📅 Daily Digest",
-        "📞 Contact Admin",
-        "❓ Help/About",
-        "🔧 Admin Dashboard",
-        MENU_BUTTON
-    ]
-    
-    if text in menu_commands:
+    if text in BUTTON_TEXTS:
         # Clear chat state and allow normal menu processing
         context.user_data.pop('state', None)
         context.user_data.pop('reply_mode_active', None)
@@ -3632,7 +3619,7 @@ async def view_my_confessions_callback(update: Update, context: ContextTypes.DEF
         
         await query.edit_message_text(
             "📝 You haven't submitted any confessions yet\\!\n\n"
-            "Use '🙊 Confess/Ask Question' to submit your first confession\\.",
+            f"Use '{BTN_CONFESS}' to submit your first confession\\.",
             reply_markup=reply_markup,
             parse_mode="MarkdownV2"
         )
@@ -4363,7 +4350,7 @@ async def handle_profile_contact_request(update: Update, context: ContextTypes.D
     if not requester_profile or not requester_profile.get('is_active'):
         logger.info(f"Requester profile not available or not active for user {user_id}")
         await query.edit_message_text(
-            "👤 *Profile required*\n\nCreate and enable your profile first using '👤 My Profile' in the main menu\\.",
+            f"🪪 *Profile required*\n\nCreate and enable your profile first using '{BTN_PROFILE}' in the main menu\\.",
             parse_mode="MarkdownV2",
         )
         return
@@ -4875,8 +4862,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             # Remove the emoji selection keyboard
             await query.edit_message_text(
-                "💬 *Short Bio*\n\n"
-                "Send a short bio \\(up to 250 characters\\) describing yourself, or type `skip` to leave it empty\\.",
+                "💬 *Short Bio*\n"
+                "━━━━━━━━━━━━━━━\n"
+                "*Step 3 of 3 · Bio*\n\n"
+                "Tell people a little about yourself \\(up to 250 characters\\), or type `skip` to leave it empty\\.",
                 parse_mode="MarkdownV2"
             )
             return        

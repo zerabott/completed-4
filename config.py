@@ -203,7 +203,7 @@ HELP_TEXT = """
 • 📞 Contact administrators anonymously
 
 *How to use:*
-1\\. Choose "✍️ Confess / Ask" to submit
+1\\. Choose "✦ Confess / Ask" to submit
 2\\. Select a category for your confession
 3\\. Write your message \\(up to 4000 characters\\)
 4\\. Wait for admin approval
@@ -218,7 +218,7 @@ All submissions and comments are completely anonymous\\. Your identity is never 
 • Follow university guidelines
 • Admins reserve the right to reject submissions
 
-*Need help?* Use "💌 Contact Admin" to send a message to administrators\\.
+*Need help?* Use "➤ Contact Admin" to send a message to administrators\\.
 
 """
 

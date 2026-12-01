@@ -4057,7 +4057,7 @@ async def handle_admin_contact(update: Update, context: ContextTypes.DEFAULT_TYP
         )
     else:
         await update.message.reply_text(
-            f"❌ *Failed to send message:* {result}\n\n"
+            f"❌ *Failed to send message:* {escape_markdown_text(str(result))}\n\n"
             "Please try again later or contact the administrators directly\\.",
             parse_mode="MarkdownV2"
         )

@@ -495,37 +495,122 @@ def init_db():
                 WHERE status IS NULL OR status = 'pending'
             ''')
         else:
-            # PostgreSQL path: only ensure the is_sensitive column exists
-            # and that rejected_by_admin can store full Telegram admin IDs.
-            try:
-                cursor.execute('ALTER TABLE posts ADD COLUMN is_sensitive INTEGER DEFAULT 0')
-            except psycopg2.errors.DuplicateColumn:
-                # Column already exists, safe to ignore
-                conn.rollback()
-            except Exception as e:
-                logger.error(f"Failed to add 'is_sensitive' column for PostgreSQL, rolling back: {e}")
-                conn.rollback()
+            # PostgreSQL path: bring fresh or older databases up to the current schema.
+            # Commit first so one failing statement can't roll back the tables created above.
+            conn.commit()
+            pg_columns = [
+                ("posts", "status TEXT DEFAULT 'pending'"),
+                ("posts", "sentiment_score REAL DEFAULT 0.0"),
+                ("posts", "profanity_detected INTEGER DEFAULT 0"),
+                ("posts", "spam_score REAL DEFAULT 0.0"),
+                ("posts", "media_type TEXT"),
+                ("posts", "media_file_id TEXT"),
+                ("posts", "media_file_unique_id TEXT"),
+                ("posts", "media_caption TEXT"),
+                ("posts", "media_file_size INTEGER"),
+                ("posts", "media_mime_type TEXT"),
+                ("posts", "media_duration INTEGER"),
+                ("posts", "media_width INTEGER"),
+                ("posts", "media_height INTEGER"),
+                ("posts", "media_thumbnail_file_id TEXT"),
+                ("posts", "rejection_reason TEXT"),
+                ("posts", "rejected_by_admin BIGINT"),
+                ("posts", "rejection_timestamp TIMESTAMP"),
+                ("posts", "is_sensitive INTEGER DEFAULT 0"),
+                ("posts", "is_edited INTEGER DEFAULT 0"),
+                ("posts", "edited_timestamp TIMESTAMP"),
+                ("user_profiles", "accepting_contacts BOOLEAN DEFAULT TRUE"),
+                ("admin_messages", "replied_by_admin_id BIGINT"),
+                ("admin_messages", "reply_timestamp TIMESTAMP"),
+            ]
+            for table, column_def in pg_columns:
+                try:
+                    cursor.execute(f"ALTER TABLE {table} ADD COLUMN IF NOT EXISTS {column_def}")
+                    conn.commit()
+                except Exception as e:
+                    logger.error(f"Failed to add column '{column_def}' to {table}: {e}")
+                    conn.rollback()
 
             # Make sure rejected_by_admin is BIGINT (Telegram IDs are large)
             try:
                 cursor.execute('ALTER TABLE posts ALTER COLUMN rejected_by_admin TYPE BIGINT')
+                conn.commit()
             except Exception as e:
-                # If the column does not exist yet or type is already BIGINT, ignore
-                logger.warning(f"Could not alter rejected_by_admin to BIGINT (may already be correct or missing): {e}")
+                logger.warning(f"Could not alter rejected_by_admin to BIGINT: {e}")
                 conn.rollback()
 
-            # Edited confession tracking columns for PostgreSQL
-            try:
-                cursor.execute('ALTER TABLE posts ADD COLUMN IF NOT EXISTS is_edited INTEGER DEFAULT 0')
-            except Exception as e:
-                logger.error(f"Failed to add 'is_edited' column for PostgreSQL: {e}")
-                conn.rollback()
-            
-            try:
-                cursor.execute('ALTER TABLE posts ADD COLUMN IF NOT EXISTS edited_timestamp TIMESTAMP')
-            except Exception as e:
-                logger.error(f"Failed to add 'edited_timestamp' column for PostgreSQL: {e}")
-                conn.rollback()
+            # Tables that migrations.py only creates for SQLite
+            pg_tables = [
+                """CREATE TABLE IF NOT EXISTS user_preferences (
+                    user_id BIGINT PRIMARY KEY,
+                    notification_enabled INTEGER DEFAULT 1,
+                    daily_digest_enabled INTEGER DEFAULT 1,
+                    language TEXT DEFAULT 'en',
+                    timezone TEXT DEFAULT 'UTC',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS confession_drafts (
+                    draft_id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    content TEXT NOT NULL,
+                    category TEXT,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    updated_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS scheduled_confessions (
+                    schedule_id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    content TEXT NOT NULL,
+                    category TEXT NOT NULL,
+                    scheduled_for TIMESTAMP NOT NULL,
+                    status TEXT DEFAULT 'pending',
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    posted_at TIMESTAMP,
+                    post_id INT,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id),
+                    FOREIGN KEY(post_id) REFERENCES posts(post_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS notifications (
+                    notification_id SERIAL PRIMARY KEY,
+                    user_id BIGINT NOT NULL,
+                    type TEXT NOT NULL,
+                    title TEXT NOT NULL,
+                    message TEXT NOT NULL,
+                    data TEXT,
+                    read INTEGER DEFAULT 0,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    read_at TIMESTAMP,
+                    FOREIGN KEY(user_id) REFERENCES users(user_id)
+                )""",
+                """CREATE TABLE IF NOT EXISTS moderation_log (
+                    log_id SERIAL PRIMARY KEY,
+                    moderator_id BIGINT NOT NULL,
+                    target_type TEXT NOT NULL,
+                    target_id INT NOT NULL,
+                    action TEXT NOT NULL,
+                    reason TEXT,
+                    timestamp TIMESTAMP DEFAULT CURRENT_TIMESTAMP
+                )""",
+                """CREATE TABLE IF NOT EXISTS backup_metadata (
+                    backup_id SERIAL PRIMARY KEY,
+                    filename TEXT NOT NULL,
+                    file_size BIGINT NOT NULL,
+                    record_count INTEGER NOT NULL,
+                    backup_type TEXT NOT NULL,
+                    created_at TIMESTAMP DEFAULT CURRENT_TIMESTAMP,
+                    checksum TEXT
+                )""",
+            ]
+            for ddl in pg_tables:
+                try:
+                    cursor.execute(ddl)
+                    conn.commit()
+                except Exception as e:
+                    logger.error(f"Failed to create table for PostgreSQL: {e}")
+                    conn.rollback()
 
         conn.commit()
 
@@ -650,6 +735,9 @@ def init_db():
                 )
             ''')
 
+        # Commit the tables above so an index failure can't roll them back
+        conn.commit()
+
         # ADD PERFORMANCE INDEXES - Optimized for common query patterns
         try:
             # Indexes for comments table
@@ -739,6 +827,7 @@ def init_db():
             logger.info("Database indexes created successfully")
         except Exception as e:
             logger.warning(f"Could not create database indexes: {e}")
+            conn.rollback()
 
         conn.commit()
 

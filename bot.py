@@ -962,7 +962,7 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
         keyboard = [
             [InlineKeyboardButton("✅ Save", callback_data="profile_confirm_save")],
             [InlineKeyboardButton("🔁 Edit Again", callback_data="profile_edit_again")],
-            [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")],
+            [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")],
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -1531,7 +1531,7 @@ async def choose_categories_flow(update: Update, context: ContextTypes.DEFAULT_T
         keyboard.append(row)
     
     keyboard.append([InlineKeyboardButton("✅ Done Selecting", callback_data="categories_done")])
-    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")])
+    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")])
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     context.user_data['selected_categories'] = []
@@ -1626,7 +1626,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data['state'] = 'writing_confession'
             
             # Create cancel button for the confession writing interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1641,7 +1641,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data['state'] = 'writing_confession'
             
             # Create cancel button for the flexible confession interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1669,7 +1669,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             instruction = media_instructions.get(content_type, 'Please send your media\.')
             
             # Create cancel button for the media waiting interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1717,7 +1717,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard.append(row)
     
     keyboard.append([InlineKeyboardButton("✅ Done Selecting", callback_data="categories_done")])
-    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")])
+    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")])
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     selected_text = f"\n\n*Selected: {', '.join(selected_categories)}*" if selected_categories else ""
@@ -1880,7 +1880,7 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
                 InlineKeyboardButton("✅ Submit", callback_data=f"confess_submit_{pending['id']}"),
                 InlineKeyboardButton("✏️ Edit", callback_data=f"confess_edit_{pending['id']}"),
             ],
-            [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{pending['id']}")],
+            [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{pending['id']}", style="danger")],
         ]),
         parse_mode="HTML",
     )
@@ -1948,7 +1948,7 @@ async def confession_review_callback(update: Update, context: ContextTypes.DEFAU
         await context.bot.send_message(
             chat_id=chat_id,
             text="✏️ Send the new version of your confession (text, or a photo/video/GIF with a caption).",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]),
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]),
         )
         return
     
@@ -2236,7 +2236,7 @@ async def handle_media_submission(update: Update, context: ContextTypes.DEFAULT_
         media_type_display = '📷 photo' if content_type == 'photo_text' else '🎥 video'
         
         # Create cancel button
-        cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+        cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
         cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
         
         await update.message.reply_text(
@@ -3040,7 +3040,7 @@ Type your comment below \\(max {MAX_COMMENT_LENGTH} characters\\)\\.
 Use the Cancel button below or type 🚫 Cancel to return to main menu\\."""
     
     # Create cancel button for the deep link comment interface
-    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
     cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
     
     if update.message:
@@ -3587,7 +3587,7 @@ async def add_comment_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data.pop('reply_to_comment_id', None)  # Clear any reply state
     
     # Create cancel button for the comment writing interface
-    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
     cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
     
     await query.edit_message_text(
@@ -3639,7 +3639,7 @@ async def handle_comment_submission(update: Update, context: ContextTypes.DEFAUL
                 InlineKeyboardButton("✅ Post", callback_data=f"cmtrev_submit_{pending['id']}"),
                 InlineKeyboardButton("✏️ Edit", callback_data=f"cmtrev_edit_{pending['id']}"),
             ],
-            [InlineKeyboardButton("🚫 Cancel", callback_data=f"cmtrev_cancel_{pending['id']}")],
+            [InlineKeyboardButton("🚫 Cancel", callback_data=f"cmtrev_cancel_{pending['id']}", style="danger")],
         ]),
         parse_mode="HTML",
     )
@@ -3689,7 +3689,7 @@ async def comment_review_callback(update: Update, context: ContextTypes.DEFAULT_
             chat_id=chat_id,
             text=f"✏️ Send the new version of your {'reply' if pending.get('reply_to_comment_id') else 'comment'} "
                  f"(max {MAX_COMMENT_LENGTH} characters).",
-            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]),
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]),
         )
         return
     
@@ -4135,7 +4135,7 @@ async def edit_my_post_callback(update: Update, context: ContextTypes.DEFAULT_TY
     )
     
     keyboard = [
-        [InlineKeyboardButton("❌ Cancel", callback_data="view_my_confessions")]
+        [InlineKeyboardButton("❌ Cancel", callback_data="view_my_confessions", style="danger")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -4231,7 +4231,7 @@ async def start_contact_admin(update: Update, context: ContextTypes.DEFAULT_TYPE
     """Start contact admin flow"""
     # Create inline keyboard with cancel button
     keyboard = [
-        [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_contact_admin")]
+        [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_contact_admin", style="danger")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -5452,7 +5452,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             comment_preview = truncate_text(comment[3], 100)
             
             # Create cancel button for the reply interface
-            reply_cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            reply_cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             reply_cancel_markup = InlineKeyboardMarkup(reply_cancel_keyboard)
             
             await query.edit_message_text(
@@ -5551,7 +5551,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "admin_broadcast":
         # Ask admin for broadcast message with cancel option
         keyboard = [
-            [InlineKeyboardButton("❌ Cancel", callback_data="admin_cancel_broadcast")]
+            [InlineKeyboardButton("❌ Cancel", callback_data="admin_cancel_broadcast", style="danger")]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
         
@@ -8785,7 +8785,7 @@ async def search_user_by_id_callback(update: Update, context: ContextTypes.DEFAU
         "Example: `123456789`\n\n"
         "Type the user ID or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8809,7 +8809,7 @@ async def search_user_by_username_callback(update: Update, context: ContextTypes
         "Example: `john` or `john_doe`\n\n"
         "Type the username or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8833,7 +8833,7 @@ async def search_user_by_letter_callback(update: Update, context: ContextTypes.D
         "Example: `A` or `J` or `م`\n\n"
         "Type the letter or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8858,7 +8858,7 @@ async def search_user_general_callback(update: Update, context: ContextTypes.DEF
         "Example: `alice`, `smith`, `أحمد`\n\n"
         "Type the search term or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -9694,7 +9694,7 @@ Are you sure you want to proceed?"""
         keyboard = [
             [
                 InlineKeyboardButton("🗑️ Yes, Delete Permanently", callback_data=f"confirm_delete_post_{post_id}"),
-                InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports")
+                InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports", style="danger")
             ]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -9748,7 +9748,7 @@ Are you sure you want to proceed?"""
     keyboard = [
         [
             InlineKeyboardButton("🗑️ Yes, Delete Permanently", callback_data=f"confirm_delete_comment_{comment_id}"),
-            InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports")
+            InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports", style="danger")
         ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)

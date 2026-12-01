@@ -756,7 +756,7 @@ async def show_rejection_reason_menu(query, post_id, context):
     
     # Add cancel button
     keyboard.append([
-        InlineKeyboardButton("🔙 Cancel", callback_data=f"reject_cancel_{post_id}")
+        InlineKeyboardButton("🔙 Cancel", callback_data=f"reject_cancel_{post_id}", style="danger")
     ])
     
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -863,7 +863,7 @@ async def handle_custom_rejection_callback(update: Update, context: ContextTypes
     text += "*Send your message now, or use /cancel to abort.*"
     
     keyboard = [
-        [InlineKeyboardButton("🚫 Cancel", callback_data=f"reject_cancel_{post_id}")]
+        [InlineKeyboardButton("🚫 Cancel", callback_data=f"reject_cancel_{post_id}", style="danger")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     

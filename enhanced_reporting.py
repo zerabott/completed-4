@@ -42,7 +42,7 @@ def get_report_reasons_keyboard(content_type, content_id):
         keyboard.append(row)
     
     # Add cancel button
-    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_report")])
+    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_report", style="danger")])
     
     return InlineKeyboardMarkup(keyboard)
 
@@ -298,7 +298,7 @@ This action will notify administrators immediately for review\\."""
             InlineKeyboardButton("🔙 Back", callback_data=f"report_{content_type}_{content_id}")
         ],
         [
-            InlineKeyboardButton("🚫 Cancel", callback_data="cancel_report")
+            InlineKeyboardButton("🚫 Cancel", callback_data="cancel_report", style="danger")
         ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)

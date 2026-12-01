@@ -8,6 +8,7 @@ import re
 import os
 import asyncio
 import functools
+import secrets
 from typing import Optional
 from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
@@ -333,7 +334,7 @@ async def clear_user_context(context):
         'state', 'confession_content', 'selected_category', 
         'comment_post_id', 'comment_content', 'admin_action',
         'viewing_post_id', 'reply_to_comment_id', 'current_page',
-        'contact_admin_message',
+        'contact_admin_message', 'pending_confession',
         # Profile & contact system
         'profile_state', 'profile_draft', 'profile_chat_partner', 'profile_contact_id',
         # Cleanup tracking
@@ -604,8 +605,9 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await show_post_with_options(update, context, awaiting_post_id)
         return
     
-    # Handle confession submission (text or media)
-    if state == 'writing_confession':
+    # Handle confession submission (text or media); a new message while
+    # reviewing replaces the draft
+    if state in ('writing_confession', 'confirming_confession'):
         await handle_confession_submission(update, context)
         return
     elif state == 'writing_comment':
@@ -1859,7 +1861,110 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
         await update.message.reply_text("❗ Please send text, photo, video, GIF, or use the cancel button.")
         return
     
-    # Save submission with media info
+    # Let the user review the draft before it goes to the admins
+    pending = {
+        'id': secrets.token_hex(4),
+        'content': content,
+        'category': category,
+        'media_type': media_type,
+        'media_file_id': media_file_id,
+        'caption': caption,
+    }
+    context.user_data['pending_confession'] = pending
+    context.user_data['state'] = 'confirming_confession'
+    
+    await update.message.reply_text(
+        build_confession_preview(pending),
+        reply_markup=InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Submit", callback_data=f"confess_submit_{pending['id']}"),
+                InlineKeyboardButton("✏️ Edit", callback_data=f"confess_edit_{pending['id']}"),
+            ],
+            [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{pending['id']}")],
+        ]),
+        parse_mode="HTML",
+    )
+
+CONFESSION_PREVIEW_LIMIT = 3500
+
+def build_confession_preview(pending, status=None):
+    """HTML preview of a draft confession; `status` replaces the review hint."""
+    from html import escape as html_escape
+    lines = ["<b>👀 Review your confession</b>"]
+    lines.append(f"<i>{html_escape(status)}</i>" if status else
+                 "<i>Nothing is sent until you tap Submit.</i>")
+    lines.append("")
+    lines.append(f"🏷 <b>Category:</b> {html_escape(pending.get('category') or 'None')}")
+    if pending.get('media_type'):
+        lines.append(f"📎 <b>Attachment:</b> {html_escape(pending['media_type'].title())}")
+    body = pending.get('caption') if pending.get('media_type') else pending.get('content')
+    if body:
+        if len(body) > CONFESSION_PREVIEW_LIMIT:
+            body = body[:CONFESSION_PREVIEW_LIMIT] + "…"
+        lines.append("")
+        lines.append(f"<blockquote>{html_escape(body)}</blockquote>")
+    return "\n".join(lines)
+
+async def send_main_menu(context, chat_id, user_id, text):
+    menu = MAIN_MENU.copy()
+    if user_id in ADMIN_IDS:
+        menu.append([BTN_ADMIN])
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        reply_markup=ReplyKeyboardMarkup(menu, resize_keyboard=True),
+    )
+
+async def confession_review_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Submit / Edit / Cancel on a confession preview"""
+    query = update.callback_query
+    action, _, draft_id = query.data[len("confess_"):].partition("_")
+    user_id = query.from_user.id
+    chat_id = update.effective_chat.id
+    pending = context.user_data.get('pending_confession')
+    
+    if not pending or pending.get('id') != draft_id:
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="⌛ This preview is outdated. Use the latest preview, or start a new confession from the menu.",
+        )
+        return
+    
+    if action == "cancel":
+        await clear_user_context(context)
+        await query.edit_message_text(
+            build_confession_preview(pending, "🚫 Cancelled. Nothing was sent."), parse_mode="HTML"
+        )
+        await send_main_menu(context, chat_id, user_id, "🏠 Confession cancelled. Returned to main menu.")
+        return
+    
+    if action == "edit":
+        context.user_data.pop('pending_confession', None)
+        context.user_data['state'] = 'writing_confession'
+        await query.edit_message_text(
+            build_confession_preview(pending, "✏️ Editing. Send the new version below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="✏️ Send the new version of your confession (text, or a photo/video/GIF with a caption).",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]),
+        )
+        return
+    
+    if action != "submit":
+        return
+    
+    # Pop first so a double tap can't submit twice
+    context.user_data.pop('pending_confession', None)
+    context.user_data.pop('state', None)
+    await query.edit_message_reply_markup(reply_markup=None)
+    
+    content = pending['content']
+    category = pending['category']
+    media_type = pending['media_type']
+    media_file_id = pending['media_file_id']
+    
     post_id, error = await AsyncDBWrapper.run_sync(
         functools.partial(
             save_submission,
@@ -1868,36 +1973,37 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
             category,
             media_type=media_type,
             file_id=media_file_id,
-            caption=caption,
+            caption=pending['caption'],
         )
     )
     
     if error:
-        await update.message.reply_text(f"❗ Error saving confession: {error}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❗ Error saving confession: {error}")
+        await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
         return
     
-    # Points will be awarded only after admin approval
-    # await award_points_for_confession_submission(user_id, post_id, category, context)
+    await query.edit_message_text(
+        build_confession_preview(pending, "✅ Submitted for review."), parse_mode="HTML"
+    )
     
     # Admin approval requests don't block the submitter's confirmation
     asyncio.create_task(
         send_to_admins_for_approval(context, post_id, content, category, user_id, media_file_id, media_type)
     )
     
-    # Determine submission type for confirmation message
     submission_type = "confession"
     if media_type:
         emoji = get_media_type_emoji(media_type)
         submission_type = f"{emoji} {media_type} confession"
     
-    await update.message.reply_text(
-        f"✅ *{submission_type.title()} Submitted\\!*\n\n"
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=f"✅ *{submission_type.title()} Submitted\\!*\n\n"
         "Your submission has been sent to administrators for review\\. "
         "You'll be notified once it's approved or if there are any issues\\.",
         parse_mode="MarkdownV2"
     )
-    
-    await show_menu(update, context)
+    await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
 
 async def send_to_admins_for_approval(context, post_id, content, category, user_id, media_file_id=None, media_type=None):
     """Send confession to admins for approval (with media support)"""
@@ -4690,6 +4796,11 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     # Content type selection
     if data.startswith("content_type_"):
         await content_type_callback(update, context)
+        return
+    
+    # Confession preview buttons
+    if data.startswith("confess_"):
+        await confession_review_callback(update, context)
         return
     
     # Category selection

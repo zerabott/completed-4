@@ -977,6 +977,9 @@ async def update_channel_message_comment_count(context, post_id):
                     )
                 ],
             ]
+        if not is_sensitive:
+            from polls import build_poll_rows
+            keyboard = (await AsyncDBWrapper.run_sync(build_poll_rows, post_id)) + keyboard
         reply_markup = InlineKeyboardMarkup(keyboard)
 
         # For sensitive posts, NEVER replace the warning text/caption.

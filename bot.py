@@ -8,6 +8,7 @@ import re
 import os
 import asyncio
 import functools
+import secrets
 from typing import Optional
 from telegram import Update, ReplyKeyboardMarkup, InlineKeyboardButton, InlineKeyboardMarkup, ReplyKeyboardRemove
 from telegram.ext import Application, CommandHandler, MessageHandler, CallbackQueryHandler, ContextTypes, filters
@@ -255,23 +256,70 @@ async def send_trending_media_post(context, chat_id, post, reply_markup=None, st
         parse_mode="MarkdownV2"
     )
 
-# Menu options (optimized - removed redundant features for better performance)
+# Main menu button labels
+BTN_CONFESS = "✎ Confess / Ask"
+BTN_PROFILE = "웃 My Profile"
+BTN_RANK = "▂▄▆ My Rank"
+BTN_STATS = "◔ My Stats"
+BTN_CONTACT = "⍰ Contact Admin"
+BTN_HELP = "ⓘ Help & About"
+BTN_ADMIN = "⌘ Admin Dashboard"
+
 MAIN_MENU = [
-    ["🙊 Confess/Ask Question", "👤 My Profile"],
-    ["🏆 My Rank", "📊 My Stats"],
-    ["📞 Contact Admin" , "❓ Help/About"]
+    [BTN_CONFESS, BTN_PROFILE],
+    [BTN_RANK, BTN_STATS],
+    [BTN_CONTACT, BTN_HELP]
 ]
+
+# Users who haven't refreshed their keyboard still send the old labels
+LEGACY_MENU_LABELS = {
+    "🙊 Confess/Ask Question": BTN_CONFESS,
+    "👤 My Profile": BTN_PROFILE,
+    "🏆 My Rank": BTN_RANK,
+    "📊 My Stats": BTN_STATS,
+    "📞 Contact Admin": BTN_CONTACT,
+    "❓ Help/About": BTN_HELP,
+    "🔧 Admin Dashboard": BTN_ADMIN,
+    "✍️ Confess / Ask": BTN_CONFESS,
+    "🪪 My Profile": BTN_PROFILE,
+    "🏅 My Rank": BTN_RANK,
+    "📈 My Stats": BTN_STATS,
+    "💌 Contact Admin": BTN_CONTACT,
+    "💡 Help & About": BTN_HELP,
+    "🛠️ Admin Dashboard": BTN_ADMIN,
+    "✦ Confess / Ask": BTN_CONFESS,
+    "◉ My Profile": BTN_PROFILE,
+    "◆ My Rank": BTN_RANK,
+    "➤ Contact Admin": BTN_CONTACT,
+}
 
 CANCEL_BUTTON = "🚫 Cancel"
 MENU_BUTTON = "🏠 Main Menu"
 
 # Set of all reply-keyboard button texts so we don't treat them as user content
-BUTTON_TEXTS = {CANCEL_BUTTON, MENU_BUTTON}
+BUTTON_TEXTS = {CANCEL_BUTTON, MENU_BUTTON, BTN_ADMIN}
 for row in MAIN_MENU:
     for item in row:
         BUTTON_TEXTS.add(item)
-# Admin dashboard button is only added for admins at runtime
-BUTTON_TEXTS.add("🔧 Admin Dashboard")
+BUTTON_TEXTS.update(LEGACY_MENU_LABELS)
+
+# Profile avatar choices, shown 4 per row
+AVATAR_OPTIONS = [
+    "🦊", "🐺", "🦉", "🐉",
+    "🐼", "🐯", "🦁", "🐸",
+    "🦄", "🐙", "🦋", "🐝",
+    "👻", "👽", "🤖", "🎃",
+    "🥷", "🧙", "🧛", "🧜",
+    "🌙", "🔥", "🌸", "💎",
+]
+
+
+def build_avatar_keyboard(callback_prefix: str) -> list:
+    """Return inline keyboard rows of avatar buttons using the given callback prefix."""
+    return [
+        [InlineKeyboardButton(a, callback_data=f"{callback_prefix}{a}") for a in AVATAR_OPTIONS[i:i + 4]]
+        for i in range(0, len(AVATAR_OPTIONS), 4)
+    ]
 
 def is_button_text(text: Optional[str]) -> bool:
     """Return True if the given text matches any known button label.
@@ -286,7 +334,7 @@ async def clear_user_context(context):
         'state', 'confession_content', 'selected_category', 
         'comment_post_id', 'comment_content', 'admin_action',
         'viewing_post_id', 'reply_to_comment_id', 'current_page',
-        'contact_admin_message',
+        'contact_admin_message', 'pending_confession', 'pending_comment', 'edit_poll_options',
         # Profile & contact system
         'profile_state', 'profile_draft', 'profile_chat_partner', 'profile_contact_id',
         # Cleanup tracking
@@ -336,7 +384,7 @@ async def show_menu(update, context, text="What would you like to do next?"):
     menu = MAIN_MENU.copy()
     if user_id and user_id in ADMIN_IDS:
         # Add admin button for admins
-        menu.append(["🔧 Admin Dashboard"])
+        menu.append([BTN_ADMIN])
     
     if update.callback_query:
         try:
@@ -369,6 +417,9 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     
     user = update.effective_user
     chat = update.effective_chat
+    
+    # Save the user first so later actions (confessions, comments) never hit a missing users row
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
     
     # In private chat, require that the user is a member of the channel before continuing
     if chat.type == "private":
@@ -435,9 +486,6 @@ async def start_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         print(f"📝 Chat Title: {chat.title}")
         print(f"🔧 Chat Type: {chat.type}")
         print(f"" + "=" * 50 + "\n")
-    
-    # Use async database operation to prevent blocking
-    await add_user_async(user.id, user.username, user.first_name, user.last_name)
     
     # Check for deep links (e.g., /start comment_123, /start view_123)
     if context.args:
@@ -515,6 +563,8 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     # Handle text messages
     text = update.message.text
     
+    text = LEGACY_MENU_LABELS.get(text, text)
+
     # Handle cancel button (only for text messages)
     if text and text == CANCEL_BUTTON:
         await show_menu(update, context, "🏠 Returned to main menu.")
@@ -555,11 +605,15 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
             await show_post_with_options(update, context, awaiting_post_id)
         return
     
-    # Handle confession submission (text or media)
-    if state == 'writing_confession':
+    # Handle confession submission (text or media); a new message while
+    # reviewing replaces the draft
+    if state == 'adding_poll':
+        await handle_poll_options_input(update, context)
+        return
+    if state in ('writing_confession', 'confirming_confession'):
         await handle_confession_submission(update, context)
         return
-    elif state == 'writing_comment':
+    elif state in ('writing_comment', 'confirming_comment'):
         await handle_comment_submission(update, context)
         return
     elif state == 'contacting_admin':
@@ -591,7 +645,7 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
     if not text:
         await update.message.reply_text(
             "📷 I can see you sent media! To submit a photo/video confession:\n\n"
-            "1. Use '🙊 Confess/Ask Question' from the menu\n"
+            f"1. Use '{BTN_CONFESS}' from the menu\n"
             "2. Select your categories\n"
             "3. Send your photo/video with optional caption\n\n"
             "Please use the menu buttons below to get started!"
@@ -599,20 +653,20 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
         return
 
     # Handle menu options (text-based) - optimized menu
-    if text == "🙊 Confess/Ask Question":
+    if text == BTN_CONFESS:
         await start_confession_flow(update, context)
-    elif text == "👤 My Profile":
+    elif text == BTN_PROFILE:
         await my_profile_entry(update, context)
-    elif text == "🏆 My Rank":
+    elif text == BTN_RANK:
         await show_enhanced_ranking_menu(update, context)
-    elif text == "📊 My Stats":
+    elif text == BTN_STATS:
         await my_stats(update, context)
-    elif text == "📞 Contact Admin":
+    elif text == BTN_CONTACT:
         await start_contact_admin(update, context)
-    elif text == "❓ Help/About":
+    elif text == BTN_HELP:
         await update.message.reply_text(HELP_TEXT, parse_mode="MarkdownV2")
         await show_menu(update, context)
-    elif text == "🔧 Admin Dashboard":
+    elif text == BTN_ADMIN:
         await admin_dashboard(update, context)
     elif text == MENU_BUTTON:
         await show_menu(update, context, "🏠 Returned to main menu.")
@@ -622,7 +676,7 @@ async def handle_menu_choice(update: Update, context: ContextTypes.DEFAULT_TYPE)
 
 
 async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Entry point for the "👤 My Profile" menu option."""
+    """Entry point for the My Profile menu option."""
     user = update.effective_user
     profile = (await AsyncDBWrapper.run_sync(get_user_profile, user.id))
 
@@ -633,10 +687,12 @@ async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
         context.user_data['state'] = 'profile_editing'
 
         await update.message.reply_text(
-            "👤 *Create Your Profile*\n\n"
-            "First, choose an anonymous display name that will appear on your profile\\.\n"
-            "It should *not* be your real name to maintain anonymity\\.\n\n"
-            "Send your display name \\(2–32 characters\\):",
+            "🪪 *Create Your Profile*\n"
+            "━━━━━━━━━━━━━━━\n"
+            "*Step 1 of 3 · Name*\n\n"
+            "Pick an anonymous display name for your profile\\.\n"
+            "_Don't use your real name if you want to stay anonymous\\._\n\n"
+            "✏️ Send your display name \\(2–32 characters\\):",
             parse_mode="MarkdownV2",
         )
         return
@@ -646,10 +702,10 @@ async def my_profile_entry(update: Update, context: ContextTypes.DEFAULT_TYPE):
 async def send_profile_overview(update: Update, context: ContextTypes.DEFAULT_TYPE, profile: dict):
     """Show the user's profile summary with action buttons."""
     name_raw = (profile.get('emoji') or '') + ' ' + (profile.get('display_name') or '')
-    name_line = escape_markdown_text(name_raw.strip()) if name_raw.strip() else "(no name)"
+    name_line = escape_markdown_text(name_raw.strip() or "No name")
     bio = profile.get('bio') or ''
     bio_display = escape_markdown_text(bio) if bio else escape_markdown_text("No bio set yet.")
-    status_raw = "🟢 Visible to others" if profile.get('is_active') else "⚪ Hidden (not shown on posts/comments)"
+    status_raw = "🟢 Visible" if profile.get('is_active') else "⚫ Hidden"
     status = escape_markdown_text(status_raw)
 
     # Build details block only with non-empty fields
@@ -663,35 +719,38 @@ async def send_profile_overview(update: Update, context: ContextTypes.DEFAULT_TY
     other = (profile.get('other_info') or '').strip()
 
     if gender:
-        details_lines.append(f"Gender: {escape_markdown_text(gender)}")
+        details_lines.append(f"⚧ Gender: {escape_markdown_text(gender)}")
     if age_val is not None:
-        details_lines.append(f"Age: {escape_markdown_text(str(age_val))}")
+        details_lines.append(f"🎂 Age: {escape_markdown_text(str(age_val))}")
     if department:
-        details_lines.append(f"Department: {escape_markdown_text(department)}")
+        details_lines.append(f"🏛 Department: {escape_markdown_text(department)}")
     if year:
-        details_lines.append(f"Year: {escape_markdown_text(year)}")
+        details_lines.append(f"📚 Year: {escape_markdown_text(year)}")
     if religion:
-        details_lines.append(f"Religion: {escape_markdown_text(religion)}")
+        details_lines.append(f"🕊 Religion: {escape_markdown_text(religion)}")
     if relationship:
-        details_lines.append(f"Relationship: {escape_markdown_text(relationship)}")
+        details_lines.append(f"💞 Relationship: {escape_markdown_text(relationship)}")
     if other:
         short_other = other[:30] + '...' if len(other) > 30 else other
-        details_lines.append(f"Other Info: {escape_markdown_text(short_other)}")
+        details_lines.append(f"📝 Other: {escape_markdown_text(short_other)}")
 
     # Get accepting_contacts status (default to True if not set)
     accepting_contacts = profile.get('accepting_contacts', True)
-    accepting_status = "✅ Accepting" if accepting_contacts else "🚫 Not Accepting"
+    accepting_status = "✅ Open" if accepting_contacts else "🚫 Closed"
+    divider = "━━━━━━━━━━━━━━━"
     
     text = (
-        "👤 *My Profile*\n\n"
-        f"Name: {name_line}\n"
-        f"Bio: {bio_display}\n"
-        f"Visibility: {status}\n"
-        f"Contact Requests: {escape_markdown_text(accepting_status)}"
+        "🪪 *My Profile*\n"
+        f"{divider}\n"
+        f"*{name_line}*\n"
+        f"_{bio_display}_\n"
+        f"{divider}\n"
+        f"👁 Visibility: {status}\n"
+        f"📨 Contact requests: {escape_markdown_text(accepting_status)}"
     )
 
     if details_lines:
-        text += "\n\n*Details:*\n" + "\n".join(details_lines)
+        text += f"\n{divider}\n📋 *Details*\n" + "\n".join(details_lines)
 
     # Main profile buttons: Edit, Previous Chat, Friends, Inbox
     buttons = [
@@ -744,15 +803,20 @@ async def show_profile_edit_menu(update: Update, context: ContextTypes.DEFAULT_T
     profile = (await AsyncDBWrapper.run_sync(get_user_profile, user_id))
     
     text = (
-        "✏️ *Edit Profile*\n\n"
-        "Choose what you\'d like to edit:"
+        "✏️ *Edit Profile*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "What would you like to change?"
     )
     
     buttons = [
-        [InlineKeyboardButton("📝 Name", callback_data="edit_name")],
-        [InlineKeyboardButton("🎭 Avatar", callback_data="edit_emoji")],
-        [InlineKeyboardButton("💬 Bio", callback_data="edit_bio")],
-        [InlineKeyboardButton("📄 Details \\(Optional\\)", callback_data="edit_details")],
+        [
+            InlineKeyboardButton("📝 Name", callback_data="edit_name"),
+            InlineKeyboardButton("🎨 Avatar", callback_data="edit_emoji"),
+        ],
+        [
+            InlineKeyboardButton("💬 Bio", callback_data="edit_bio"),
+            InlineKeyboardButton("📋 Details", callback_data="edit_details"),
+        ],
         [InlineKeyboardButton("🔙 Back", callback_data="back_to_profile")]
     ]
     
@@ -774,35 +838,16 @@ async def show_profile_edit_menu(update: Update, context: ContextTypes.DEFAULT_T
 
 
 async def show_emoji_selection(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Show emoji selection menu with avatar-style emoji options."""
+    """Show the avatar picker when editing an existing profile."""
     text = (
-        "🎭 *Choose Your Avatar*\n\n"
-        "Tap an avatar below that represents your style and mood\\."
+        "🎨 *Choose Your Avatar*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "Tap the one that fits your vibe\\. It shows next to your name\\."
     )
     
-    # Avatar-style emoji options
-    buttons = [
-        [InlineKeyboardButton("🤠", callback_data="emoji_🤠"),
-         InlineKeyboardButton("🤖", callback_data="emoji_🤖"),
-         InlineKeyboardButton("🧙‍♂️", callback_data="emoji_🧙‍♂️")],
-        [InlineKeyboardButton("🧚‍♀️", callback_data="emoji_🧚‍♀️"),
-         InlineKeyboardButton("🧛‍♂️", callback_data="emoji_🧛‍♂️"),
-         InlineKeyboardButton("🧜‍♀️", callback_data="emoji_🧜‍♀️")],
-        [InlineKeyboardButton("🥷", callback_data="emoji_🥷"),
-         InlineKeyboardButton("🤴", callback_data="emoji_🤴"),
-         InlineKeyboardButton("👰", callback_data="emoji_👰")],
-        [InlineKeyboardButton("👨‍🎤", callback_data="emoji_👨‍🎤"),
-         InlineKeyboardButton("👩‍🎤", callback_data="emoji_👩‍🎤"),
-         InlineKeyboardButton("🕺", callback_data="emoji_🕺")],
-        [InlineKeyboardButton("🧘‍♀️", callback_data="emoji_🧘‍♀️"),
-         InlineKeyboardButton("🤸‍♂️", callback_data="emoji_🤸‍♂️"),
-         InlineKeyboardButton("🏄‍♀️", callback_data="emoji_🏄‍♀️")],
-        [InlineKeyboardButton("🦸", callback_data="emoji_🦸"),
-         InlineKeyboardButton("🦹", callback_data="emoji_🦹"),
-         InlineKeyboardButton("🧟‍♂️", callback_data="emoji_🧟‍♂️")],
-        [InlineKeyboardButton("❌", callback_data="emoji_none")],
-        [InlineKeyboardButton("🔙 Back", callback_data="profile_edit_menu")]
-    ]
+    buttons = build_avatar_keyboard("emoji_")
+    buttons.append([InlineKeyboardButton("🚫 No Avatar", callback_data="emoji_none")])
+    buttons.append([InlineKeyboardButton("🔙 Back", callback_data="profile_edit_menu")])
     
     reply_markup = InlineKeyboardMarkup(buttons)
     
@@ -814,34 +859,16 @@ async def show_emoji_selection(update: Update, context: ContextTypes.DEFAULT_TYP
 
 
 async def show_emoji_selection_for_profile(update: Update, context: ContextTypes.DEFAULT_TYPE):
-    """Show emoji selection menu during profile creation."""
+    """Show the avatar picker during profile creation."""
     text = (
-        "🎭 *Choose Your Avatar*\n\n"
-        "Tap an avatar below that represents your style and mood\\."
+        "🎨 *Choose Your Avatar*\n"
+        "━━━━━━━━━━━━━━━\n"
+        "*Step 2 of 3 · Avatar*\n\n"
+        "Tap the one that fits your vibe\\. It shows next to your name\\."
     )
     
-    # Avatar-style emoji options
-    buttons = [
-        [InlineKeyboardButton("🤠", callback_data="profile_emoji_🤠"),
-         InlineKeyboardButton("🤖", callback_data="profile_emoji_🤖"),
-         InlineKeyboardButton("🧙‍♂️", callback_data="profile_emoji_🧙‍♂️")],
-        [InlineKeyboardButton("🧚‍♀️", callback_data="profile_emoji_🧚‍♀️"),
-         InlineKeyboardButton("🧛‍♂️", callback_data="profile_emoji_🧛‍♂️"),
-         InlineKeyboardButton("🧜‍♀️", callback_data="profile_emoji_🧜‍♀️")],
-        [InlineKeyboardButton("🥷", callback_data="profile_emoji_🥷"),
-         InlineKeyboardButton("🤴", callback_data="profile_emoji_🤴"),
-         InlineKeyboardButton("👰", callback_data="profile_emoji_👰")],
-        [InlineKeyboardButton("👨‍🎤", callback_data="profile_emoji_👨‍🎤"),
-         InlineKeyboardButton("👩‍🎤", callback_data="profile_emoji_👩‍🎤"),
-         InlineKeyboardButton("🕺", callback_data="profile_emoji_🕺")],
-        [InlineKeyboardButton("🧘‍♀️", callback_data="profile_emoji_🧘‍♀️"),
-         InlineKeyboardButton("🤸‍♂️", callback_data="profile_emoji_🤸‍♂️"),
-         InlineKeyboardButton("🏄‍♀️", callback_data="profile_emoji_🏄‍♀️")],
-        [InlineKeyboardButton("🦸", callback_data="profile_emoji_🦸"),
-         InlineKeyboardButton("🦹", callback_data="profile_emoji_🦹"),
-         InlineKeyboardButton("🧟‍♂️", callback_data="profile_emoji_🧟‍♂️")],
-        [InlineKeyboardButton("❌ No Avatar", callback_data="profile_emoji_none")],
-    ]
+    buttons = build_avatar_keyboard("profile_emoji_")
+    buttons.append([InlineKeyboardButton("🚫 No Avatar", callback_data="profile_emoji_none")])
     
     reply_markup = InlineKeyboardMarkup(buttons)
     
@@ -883,7 +910,7 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
 
     if not profile_state:
         await update.message.reply_text(
-            "❗ Profile editing session expired\\. Use '👤 My Profile' from the menu to start again\\."
+            f"❗ Profile editing session expired. Use '{BTN_PROFILE}' from the menu to start again."
         )
         context.user_data.pop('state', None)
         return
@@ -899,19 +926,7 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
         context.user_data['profile_draft'] = draft
         context.user_data['profile_state'] = 'editing_emoji'
 
-        # Offer a small avatar chooser keyboard plus the ability to type a custom one
-        emoji_keyboard = [
-            ["🤠", "🤖", "🧙‍♂️"],
-            ["🧚‍♀️", "🧛‍♂️", "🧜‍♀️"],
-            ["skip"],  # Matches the text users can type to skip
-        ]
-
-        await update.message.reply_text(
-            "🔹 *Emoji (optional)*\n\n"
-            "Send 1–2 emoji to show next to your name, or tap one below, or type `skip` to continue without an emoji\\.",
-            parse_mode="MarkdownV2",
-            reply_markup=ReplyKeyboardMarkup(emoji_keyboard, resize_keyboard=True, one_time_keyboard=True),
-        )
+        await show_emoji_selection_for_profile(update, context)
         return
 
     # Step 2: emoji (optional)
@@ -935,20 +950,22 @@ async def handle_profile_text_input(update: Update, context: ContextTypes.DEFAUL
 
         # Show confirmation summary
         name_raw = (draft.get('emoji') or '') + ' ' + draft.get('display_name', '')
-        name_line = escape_markdown_text(name_raw.strip()) if name_raw.strip() else "(no name)"
+        name_line = escape_markdown_text(name_raw.strip() or "No name")
         bio_display = escape_markdown_text(draft.get('bio') or "No bio set yet.")
 
         summary = (
-            "👤 *Profile Preview*\n\n"
-            f"Name: {name_line}\n"
-            f"Bio: {bio_display}\n\n"
-            "If everything looks good, press *Save*\\."
+            "👀 *Profile Preview*\n"
+            "━━━━━━━━━━━━━━━\n"
+            f"*{name_line}*\n"
+            f"_{bio_display}_\n"
+            "━━━━━━━━━━━━━━━\n"
+            "Looks good? Tap *Save*\\."
         )
 
         keyboard = [
             [InlineKeyboardButton("✅ Save", callback_data="profile_confirm_save")],
             [InlineKeyboardButton("🔁 Edit Again", callback_data="profile_edit_again")],
-            [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")],
+            [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")],
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
 
@@ -1222,20 +1239,20 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     other = (profile.get('other_info') or '').strip()
 
     if gender:
-        details_lines.append(f"Gender: {html_escape(gender)}")
+        details_lines.append(f"⚧ Gender: {html_escape(gender)}")
     if age_val is not None:
-        details_lines.append(f"Age: {html_escape(str(age_val))}")
+        details_lines.append(f"🎂 Age: {html_escape(str(age_val))}")
     if department:
-        details_lines.append(f"Department: {html_escape(department)}")
+        details_lines.append(f"🏛 Department: {html_escape(department)}")
     if year:
-        details_lines.append(f"Year: {html_escape(year)}")
+        details_lines.append(f"📚 Year: {html_escape(year)}")
     if religion:
-        details_lines.append(f"Religion: {html_escape(religion)}")
+        details_lines.append(f"🕊 Religion: {html_escape(religion)}")
     if relationship:
-        details_lines.append(f"Relationship: {html_escape(relationship)}")
+        details_lines.append(f"💞 Relationship: {html_escape(relationship)}")
     if other:
         short_other = other[:100] + '...' if len(other) > 100 else other
-        details_lines.append(f"Other Info: {html_escape(short_other)}")
+        details_lines.append(f"📝 Other: {html_escape(short_other)}")
 
     # Basic stats for the profile owner
     if isinstance(stats, dict):
@@ -1262,11 +1279,12 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
             rank_info = f"{rank_emoji} <b>{html_escape(rank_name)}</b>\n"
             rank_info += f"💎 <b>{html_escape(str(total_points))}</b> points\n"
 
+    divider = "━━━━━━━━━━━━━━━"
     lines = [
-        "<b>👤 User Profile</b>",
-        "",
-        f"Name: {name_line}",
-        f"Bio: {bio_display}",
+        "<b>🪪 Profile</b>",
+        divider,
+        f"<b>{name_line}</b>",
+        f"<i>{bio_display}</i>",
     ]
     
     # Add rank information if available
@@ -1276,14 +1294,13 @@ async def show_profile_card(update: Update, context: ContextTypes.DEFAULT_TYPE, 
     
     # Add details if any exist
     if details_lines:
-        lines.append("")
-        lines.append("<b>Details:</b>")
+        lines.append(divider)
+        lines.append("<b>📋 Details</b>")
         lines.extend(details_lines)
     
     lines.extend([
-        "",
-        f"📨 Confessions: {conf_count_str}",
-        f"💬 Comments: {comm_count_str}",
+        divider,
+        f"✍️ Confessions: <b>{conf_count_str}</b>   💬 Comments: <b>{comm_count_str}</b>",
     ])
     
     if viewer_id == profile_user_id:
@@ -1359,21 +1376,7 @@ async def handle_profile_chat_message(update: Update, context: ContextTypes.DEFA
     
     # Check if user is trying to use menu commands - allow these to bypass chat state
     text = update.message.text.strip()
-    menu_commands = [
-        "🙊 Confess/Ask Question",
-        "👤 My Profile", 
-        "🏆 My Rank",
-        "📊 My Stats",
-        "🔥 Trending",
-        "⭐ Popular Today",
-        "📅 Daily Digest",
-        "📞 Contact Admin",
-        "❓ Help/About",
-        "🔧 Admin Dashboard",
-        MENU_BUTTON
-    ]
-    
-    if text in menu_commands:
+    if text in BUTTON_TEXTS:
         # Clear chat state and allow normal menu processing
         context.user_data.pop('state', None)
         context.user_data.pop('reply_mode_active', None)
@@ -1531,7 +1534,7 @@ async def choose_categories_flow(update: Update, context: ContextTypes.DEFAULT_T
         keyboard.append(row)
     
     keyboard.append([InlineKeyboardButton("✅ Done Selecting", callback_data="categories_done")])
-    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")])
+    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")])
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     context.user_data['selected_categories'] = []
@@ -1626,7 +1629,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data['state'] = 'writing_confession'
             
             # Create cancel button for the confession writing interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1641,7 +1644,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             context.user_data['state'] = 'writing_confession'
             
             # Create cancel button for the flexible confession interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1669,7 +1672,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
             instruction = media_instructions.get(content_type, 'Please send your media\.')
             
             # Create cancel button for the media waiting interface
-            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
             
             await query.edit_message_text(
@@ -1717,7 +1720,7 @@ async def category_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
         keyboard.append(row)
     
     keyboard.append([InlineKeyboardButton("✅ Done Selecting", callback_data="categories_done")])
-    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")])
+    keyboard.append([InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")])
     reply_markup = InlineKeyboardMarkup(keyboard)
     
     selected_text = f"\n\n*Selected: {', '.join(selected_categories)}*" if selected_categories else ""
@@ -1861,7 +1864,197 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
         await update.message.reply_text("❗ Please send text, photo, video, GIF, or use the cancel button.")
         return
     
-    # Save submission with media info
+    # Let the user review the draft before it goes to the admins
+    pending = {
+        'id': secrets.token_hex(4),
+        'content': content,
+        'category': category,
+        'media_type': media_type,
+        'media_file_id': media_file_id,
+        'caption': caption,
+        'poll_options': context.user_data.pop('edit_poll_options', None),
+    }
+    context.user_data['pending_confession'] = pending
+    context.user_data['state'] = 'confirming_confession'
+    
+    await update.message.reply_text(
+        build_confession_preview(pending),
+        reply_markup=confession_preview_markup(pending),
+        parse_mode="HTML",
+    )
+
+CONFESSION_PREVIEW_LIMIT = 3500
+
+def build_confession_preview(pending, status=None):
+    """HTML preview of a draft confession; `status` replaces the review hint."""
+    from html import escape as html_escape
+    lines = ["<b>👀 Review your confession</b>"]
+    lines.append(f"<i>{html_escape(status)}</i>" if status else
+                 "<i>Nothing is sent until you tap Submit.</i>")
+    lines.append("")
+    lines.append(f"🏷 <b>Category:</b> {html_escape(pending.get('category') or 'None')}")
+    if pending.get('media_type'):
+        lines.append(f"📎 <b>Attachment:</b> {html_escape(pending['media_type'].title())}")
+    body = pending.get('caption') if pending.get('media_type') else pending.get('content')
+    if body:
+        if len(body) > CONFESSION_PREVIEW_LIMIT:
+            body = body[:CONFESSION_PREVIEW_LIMIT] + "…"
+        lines.append("")
+        lines.append(f"<blockquote>{html_escape(body)}</blockquote>")
+    if pending.get('poll_options'):
+        lines.append("")
+        lines.append("📊 <b>Poll:</b>")
+        lines.extend(f"◦ {html_escape(option)}" for option in pending['poll_options'])
+    return "\n".join(lines)
+
+def confession_preview_markup(pending):
+    draft_id = pending['id']
+    if pending.get('poll_options'):
+        poll_row = [
+            InlineKeyboardButton("📊 Edit Poll", callback_data=f"confess_poll_{draft_id}"),
+            InlineKeyboardButton("✕ Remove Poll", callback_data=f"confess_nopoll_{draft_id}"),
+        ]
+    else:
+        poll_row = [InlineKeyboardButton("📊 Add Poll", callback_data=f"confess_poll_{draft_id}")]
+    return InlineKeyboardMarkup([
+        [
+            InlineKeyboardButton("✅ Submit", callback_data=f"confess_submit_{draft_id}", style="success"),
+            InlineKeyboardButton("✏️ Edit", callback_data=f"confess_edit_{draft_id}"),
+        ],
+        poll_row,
+        [InlineKeyboardButton("🚫 Cancel", callback_data=f"confess_cancel_{draft_id}", style="danger")],
+    ])
+
+async def handle_poll_options_input(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Read the poll options typed while reviewing a confession"""
+    from polls import parse_poll_options
+    pending = context.user_data.get('pending_confession')
+    text = update.message.text
+    if text and is_button_text(text):
+        await clear_user_context(context)
+        await show_menu(update, context, "🏠 Confession cancelled. Returned to main menu.")
+        return
+    if not pending:
+        context.user_data.pop('state', None)
+        await show_menu(update, context, "⌛ Your draft expired. Start a new confession from the menu.")
+        return
+    if not text:
+        await update.message.reply_text("❗ Send the poll options as text, one per line.")
+        return
+    options, error = parse_poll_options(text)
+    if error:
+        await update.message.reply_text(f"❗ {error}")
+        return
+    pending['poll_options'] = options
+    context.user_data['state'] = 'confirming_confession'
+    await update.message.reply_text(
+        build_confession_preview(pending),
+        reply_markup=confession_preview_markup(pending),
+        parse_mode="HTML",
+    )
+
+async def send_main_menu(context, chat_id, user_id, text):
+    menu = MAIN_MENU.copy()
+    if user_id in ADMIN_IDS:
+        menu.append([BTN_ADMIN])
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=text,
+        reply_markup=ReplyKeyboardMarkup(menu, resize_keyboard=True),
+    )
+
+async def confession_review_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Submit / Edit / Cancel on a confession preview"""
+    query = update.callback_query
+    action, _, draft_id = query.data[len("confess_"):].partition("_")
+    user_id = query.from_user.id
+    chat_id = update.effective_chat.id
+    pending = context.user_data.get('pending_confession')
+    
+    if not pending or pending.get('id') != draft_id:
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="⌛ This preview is outdated. Use the latest preview, or start a new confession from the menu.",
+        )
+        return
+    
+    if action == "cancel":
+        await clear_user_context(context)
+        await query.edit_message_text(
+            build_confession_preview(pending, "🚫 Cancelled. Nothing was sent."), parse_mode="HTML"
+        )
+        await send_main_menu(context, chat_id, user_id, "🏠 Confession cancelled. Returned to main menu.")
+        return
+    
+    if action == "poll":
+        from polls import POLL_MIN_OPTIONS, POLL_MAX_OPTIONS
+        context.user_data['state'] = 'adding_poll'
+        await query.edit_message_text(
+            build_confession_preview(pending, "📊 Adding a poll. Send the options below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=(
+                f"📊 Send {POLL_MIN_OPTIONS} to {POLL_MAX_OPTIONS} poll options, one per line. For example:\n\n"
+                "Tell them\nDon't tell them\nWait a bit"
+            ),
+            reply_markup=InlineKeyboardMarkup([[
+                InlineKeyboardButton("↩️ Back to preview", callback_data=f"confess_back_{pending['id']}")
+            ]]),
+        )
+        return
+    
+    if action == "back":
+        context.user_data['state'] = 'confirming_confession'
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=build_confession_preview(pending),
+            reply_markup=confession_preview_markup(pending),
+            parse_mode="HTML",
+        )
+        return
+    
+    if action == "nopoll":
+        pending.pop('poll_options', None)
+        await query.edit_message_text(
+            build_confession_preview(pending),
+            reply_markup=confession_preview_markup(pending),
+            parse_mode="HTML",
+        )
+        return
+    
+    if action == "edit":
+        context.user_data.pop('pending_confession', None)
+        context.user_data['edit_poll_options'] = pending.get('poll_options')
+        context.user_data['state'] = 'writing_confession'
+        await query.edit_message_text(
+            build_confession_preview(pending, "✏️ Editing. Send the new version below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="✏️ Send the new version of your confession (text, or a photo/video/GIF with a caption).",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]),
+        )
+        return
+    
+    if action != "submit":
+        return
+    
+    # Pop first so a double tap can't submit twice
+    context.user_data.pop('pending_confession', None)
+    context.user_data.pop('state', None)
+    await query.edit_message_reply_markup(reply_markup=None)
+    
+    user = query.from_user
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
+    
+    content = pending['content']
+    category = pending['category']
+    media_type = pending['media_type']
+    media_file_id = pending['media_file_id']
+    
     post_id, error = await AsyncDBWrapper.run_sync(
         functools.partial(
             save_submission,
@@ -1870,36 +2063,44 @@ async def handle_confession_submission(update: Update, context: ContextTypes.DEF
             category,
             media_type=media_type,
             file_id=media_file_id,
-            caption=caption,
+            caption=pending['caption'],
         )
     )
     
     if error:
-        await update.message.reply_text(f"❗ Error saving confession: {error}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❗ Error saving confession: {error}")
+        await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
         return
     
-    # Points will be awarded only after admin approval
-    # await award_points_for_confession_submission(user_id, post_id, category, context)
+    if pending.get('poll_options'):
+        from polls import save_poll
+        try:
+            await AsyncDBWrapper.run_sync(save_poll, post_id, pending['poll_options'])
+        except Exception as e:
+            logger.error(f"Failed to save poll for post {post_id}: {e}")
+    
+    await query.edit_message_text(
+        build_confession_preview(pending, "✅ Submitted for review."), parse_mode="HTML"
+    )
     
     # Admin approval requests don't block the submitter's confirmation
     asyncio.create_task(
         send_to_admins_for_approval(context, post_id, content, category, user_id, media_file_id, media_type)
     )
     
-    # Determine submission type for confirmation message
     submission_type = "confession"
     if media_type:
         emoji = get_media_type_emoji(media_type)
         submission_type = f"{emoji} {media_type} confession"
     
-    await update.message.reply_text(
-        f"✅ *{submission_type.title()} Submitted\\!*\n\n"
+    await context.bot.send_message(
+        chat_id=chat_id,
+        text=f"✅ *{submission_type.title()} Submitted\\!*\n\n"
         "Your submission has been sent to administrators for review\\. "
         "You'll be notified once it's approved or if there are any issues\\.",
         parse_mode="MarkdownV2"
     )
-    
-    await show_menu(update, context)
+    await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
 
 async def send_to_admins_for_approval(context, post_id, content, category, user_id, media_file_id=None, media_type=None):
     """Send confession to admins for approval (with media support)"""
@@ -1916,6 +2117,15 @@ async def send_to_admins_for_approval(context, post_id, content, category, user_
         admin_text += f"\n*Type:* {media_emoji} {escape_markdown_text(media_type.title())}"
     
     admin_text += f"\n\n*Content:*\n{escape_markdown_text(content)}"
+    
+    try:
+        from polls import get_poll_options
+        poll_options = await AsyncDBWrapper.run_sync(get_poll_options, post_id)
+    except Exception as e:
+        logger.error(f"Failed to load poll for post {post_id}: {e}")
+        poll_options = None
+    if poll_options:
+        admin_text += "\n\n📊 *Poll:*\n" + "\n".join(f"◦ {escape_markdown_text(o)}" for o in poll_options)
     
     keyboard = [
         [
@@ -2129,7 +2339,7 @@ async def handle_media_submission(update: Update, context: ContextTypes.DEFAULT_
         media_type_display = '📷 photo' if content_type == 'photo_text' else '🎥 video'
         
         # Create cancel button
-        cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+        cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
         cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
         
         await update.message.reply_text(
@@ -2933,7 +3143,7 @@ Type your comment below \\(max {MAX_COMMENT_LENGTH} characters\\)\\.
 Use the Cancel button below or type 🚫 Cancel to return to main menu\\."""
     
     # Create cancel button for the deep link comment interface
-    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
     cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
     
     if update.message:
@@ -3143,9 +3353,10 @@ async def show_sensitive_confession(update: Update, context: ContextTypes.DEFAUL
         await update.message.reply_text(caption_text, reply_markup=reply_markup, parse_mode="MarkdownV2")
 
 
-async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_TYPE, post_id: int):
+async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_TYPE, post_id: int, send_new: bool = False):
     """Show post with comment and view options (from recent posts list) - supports media"""
-    query = update.callback_query
+    # send_new: post a new message instead of editing the callback's message
+    query = None if send_new else update.callback_query
     if query:
         await query.answer()
     
@@ -3162,7 +3373,7 @@ async def show_post_with_options(update: Update, context: ContextTypes.DEFAULT_T
         if query:
             await query.edit_message_text(message_text)
         else:
-            await update.message.reply_text(message_text)
+            await context.bot.send_message(update.effective_chat.id, message_text)
         return
     
     content = post[1]
@@ -3243,7 +3454,7 @@ Choose what you'd like to do:"""
                         parse_mode="MarkdownV2"
                     )
                 else:
-                    await update.message.reply_text(
+                    await context.bot.send_message(update.effective_chat.id, 
                         caption_text,
                         reply_markup=reply_markup,
                         parse_mode="MarkdownV2"
@@ -3259,7 +3470,7 @@ Choose what you'd like to do:"""
                     parse_mode="MarkdownV2"
                 )
             else:
-                await update.message.reply_text(
+                await context.bot.send_message(update.effective_chat.id, 
                     caption_text,
                     reply_markup=reply_markup,
                     parse_mode="MarkdownV2"
@@ -3273,7 +3484,7 @@ Choose what you'd like to do:"""
                 parse_mode="MarkdownV2"
             )
         else:
-            await update.message.reply_text(
+            await context.bot.send_message(update.effective_chat.id, 
                 caption_text,
                 reply_markup=reply_markup,
                 parse_mode="MarkdownV2"
@@ -3479,7 +3690,7 @@ async def add_comment_callback(update: Update, context: ContextTypes.DEFAULT_TYP
     context.user_data.pop('reply_to_comment_id', None)  # Clear any reply state
     
     # Create cancel button for the comment writing interface
-    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+    cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
     cancel_reply_markup = InlineKeyboardMarkup(cancel_keyboard)
     
     await query.edit_message_text(
@@ -3514,13 +3725,103 @@ async def handle_comment_submission(update: Update, context: ContextTypes.DEFAUL
     reply_to_comment_id = context.user_data.get('reply_to_comment_id')
     user_id = update.message.from_user.id
     
-    # Import the new function that awards points
+    # Let the user review the comment before it is posted
+    pending = {
+        'id': secrets.token_hex(4),
+        'content': content,
+        'post_id': post_id,
+        'reply_to_comment_id': reply_to_comment_id,
+    }
+    context.user_data['pending_comment'] = pending
+    context.user_data['state'] = 'confirming_comment'
+    
+    await update.message.reply_text(
+        build_comment_preview(pending),
+        reply_markup=InlineKeyboardMarkup([
+            [
+                InlineKeyboardButton("✅ Post", callback_data=f"cmtrev_submit_{pending['id']}"),
+                InlineKeyboardButton("✏️ Edit", callback_data=f"cmtrev_edit_{pending['id']}"),
+            ],
+            [InlineKeyboardButton("🚫 Cancel", callback_data=f"cmtrev_cancel_{pending['id']}", style="danger")],
+        ]),
+        parse_mode="HTML",
+    )
+
+def build_comment_preview(pending, status=None):
+    """HTML preview of a draft comment; `status` replaces the review hint."""
+    from html import escape as html_escape
+    kind = "reply" if pending.get('reply_to_comment_id') else "comment"
+    lines = [f"<b>👀 Review your {kind}</b>"]
+    lines.append(f"<i>{html_escape(status)}</i>" if status else
+                 "<i>Nothing is posted until you tap Post.</i>")
+    lines.append("")
+    lines.append(f"<blockquote>{html_escape(pending['content'])}</blockquote>")
+    return "\n".join(lines)
+
+async def comment_review_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Handle Post / Edit / Cancel on a comment preview"""
+    query = update.callback_query
+    action, _, draft_id = query.data[len("cmtrev_"):].partition("_")
+    user_id = query.from_user.id
+    chat_id = update.effective_chat.id
+    pending = context.user_data.get('pending_comment')
+    
+    if not pending or pending.get('id') != draft_id:
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text="⌛ This preview is outdated. Use the latest preview, or open the post again to comment.",
+        )
+        return
+    
+    if action == "cancel":
+        await clear_user_context(context)
+        await query.edit_message_text(
+            build_comment_preview(pending, "🚫 Cancelled. Nothing was posted."), parse_mode="HTML"
+        )
+        await send_main_menu(context, chat_id, user_id, "🏠 Comment cancelled. Returned to main menu.")
+        return
+    
+    if action == "edit":
+        context.user_data.pop('pending_comment', None)
+        context.user_data['state'] = 'writing_comment'
+        await query.edit_message_text(
+            build_comment_preview(pending, "✏️ Editing. Send the new version below."), parse_mode="HTML"
+        )
+        await context.bot.send_message(
+            chat_id=chat_id,
+            text=f"✏️ Send the new version of your {'reply' if pending.get('reply_to_comment_id') else 'comment'} "
+                 f"(max {MAX_COMMENT_LENGTH} characters).",
+            reply_markup=InlineKeyboardMarkup([[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]),
+        )
+        return
+    
+    if action != "submit":
+        return
+    
+    # Pop first so a double tap can't post twice
+    context.user_data.pop('pending_comment', None)
+    context.user_data.pop('state', None)
+    await query.edit_message_reply_markup(reply_markup=None)
+    
+    user = query.from_user
+    await add_user_async(user.id, user.username, user.first_name, user.last_name)
+    
+    content = pending['content']
+    post_id = pending['post_id']
+    reply_to_comment_id = pending['reply_to_comment_id']
+    
     from comments import save_comment_with_points
     comment_id, error = await save_comment_with_points(post_id, content, user_id, context, reply_to_comment_id)
     
     if error:
-        await update.message.reply_text(f"❗ Error saving comment: {error}")
+        await context.bot.send_message(chat_id=chat_id, text=f"❗ Error saving comment: {error}")
+        await send_main_menu(context, chat_id, user_id, "What would you like to do next?")
         return
+    
+    await query.edit_message_text(
+        build_comment_preview(pending, "✅ Posted."), parse_mode="HTML"
+    )
     
     # Update the comment count on the channel message in the background
     try:
@@ -3558,12 +3859,12 @@ async def handle_comment_submission(update: Update, context: ContextTypes.DEFAUL
     
     # Message for normal comment vs. reply
     if reply_to_comment_id:
-        await update.message.reply_text("✅ Your reply was posted successfully!")
+        await context.bot.send_message(chat_id=chat_id, text="✅ Your reply was posted successfully!")
     else:
-        await update.message.reply_text("✅ Comment posted successfully!")
+        await context.bot.send_message(chat_id=chat_id, text="✅ Comment posted successfully!")
     
     # Show the post with options to add more comments or view comments
-    await show_post_with_options(update, context, post_id)
+    await show_post_with_options(update, context, post_id, send_new=True)
 
 # User Stats - FIXED IMPLEMENTATION
 async def my_stats(update: Update, context: ContextTypes.DEFAULT_TYPE):
@@ -3632,7 +3933,7 @@ async def view_my_confessions_callback(update: Update, context: ContextTypes.DEF
         
         await query.edit_message_text(
             "📝 You haven't submitted any confessions yet\\!\n\n"
-            "Use '🙊 Confess/Ask Question' to submit your first confession\\.",
+            f"Use '{BTN_CONFESS}' to submit your first confession\\.",
             reply_markup=reply_markup,
             parse_mode="MarkdownV2"
         )
@@ -3937,7 +4238,7 @@ async def edit_my_post_callback(update: Update, context: ContextTypes.DEFAULT_TY
     )
     
     keyboard = [
-        [InlineKeyboardButton("❌ Cancel", callback_data="view_my_confessions")]
+        [InlineKeyboardButton("❌ Cancel", callback_data="view_my_confessions", style="danger")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -4033,7 +4334,7 @@ async def start_contact_admin(update: Update, context: ContextTypes.DEFAULT_TYPE
     """Start contact admin flow"""
     # Create inline keyboard with cancel button
     keyboard = [
-        [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_contact_admin")]
+        [InlineKeyboardButton("🚫 Cancel", callback_data="cancel_contact_admin", style="danger")]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
     
@@ -4070,7 +4371,7 @@ async def handle_admin_contact(update: Update, context: ContextTypes.DEFAULT_TYP
         )
     else:
         await update.message.reply_text(
-            f"❌ *Failed to send message:* {result}\n\n"
+            f"❌ *Failed to send message:* {escape_markdown_text(str(result))}\n\n"
             "Please try again later or contact the administrators directly\\.",
             parse_mode="MarkdownV2"
         )
@@ -4363,7 +4664,7 @@ async def handle_profile_contact_request(update: Update, context: ContextTypes.D
     if not requester_profile or not requester_profile.get('is_active'):
         logger.info(f"Requester profile not available or not active for user {user_id}")
         await query.edit_message_text(
-            "👤 *Profile required*\n\nCreate and enable your profile first using '👤 My Profile' in the main menu\\.",
+            f"🪪 *Profile required*\n\nCreate and enable your profile first using '{BTN_PROFILE}' in the main menu\\.",
             parse_mode="MarkdownV2",
         )
         return
@@ -4694,6 +4995,16 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
         await content_type_callback(update, context)
         return
     
+    # Comment preview buttons
+    if data.startswith("cmtrev_"):
+        await comment_review_callback(update, context)
+        return
+    
+    # Confession preview buttons
+    if data.startswith("confess_"):
+        await confession_review_callback(update, context)
+        return
+    
     # Category selection
     if data.startswith("category_") or data == "categories_done":
         await category_callback(update, context)
@@ -4875,8 +5186,10 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             
             # Remove the emoji selection keyboard
             await query.edit_message_text(
-                "💬 *Short Bio*\n\n"
-                "Send a short bio \\(up to 250 characters\\) describing yourself, or type `skip` to leave it empty\\.",
+                "💬 *Short Bio*\n"
+                "━━━━━━━━━━━━━━━\n"
+                "*Step 3 of 3 · Bio*\n\n"
+                "Tell people a little about yourself \\(up to 250 characters\\), or type `skip` to leave it empty\\.",
                 parse_mode="MarkdownV2"
             )
             return        
@@ -5242,7 +5555,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
             comment_preview = truncate_text(comment[3], 100)
             
             # Create cancel button for the reply interface
-            reply_cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu")]]
+            reply_cancel_keyboard = [[InlineKeyboardButton("🚫 Cancel", callback_data="cancel_to_menu", style="danger")]]
             reply_cancel_markup = InlineKeyboardMarkup(reply_cancel_keyboard)
             
             await query.edit_message_text(
@@ -5341,7 +5654,7 @@ async def callback_handler(update: Update, context: ContextTypes.DEFAULT_TYPE):
     if data == "admin_broadcast":
         # Ask admin for broadcast message with cancel option
         keyboard = [
-            [InlineKeyboardButton("❌ Cancel", callback_data="admin_cancel_broadcast")]
+            [InlineKeyboardButton("❌ Cancel", callback_data="admin_cancel_broadcast", style="danger")]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
         
@@ -5882,6 +6195,54 @@ async def admin_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
 """
     
     await update.message.reply_text(admin_text, parse_mode="MarkdownV2")
+
+async def start_background_tasks(application):
+    from weekly_top import weekly_top_scheduler
+    application.bot_data['weekly_top_task'] = asyncio.create_task(
+        weekly_top_scheduler(application.bot, CHANNEL_ID)
+    )
+
+async def top5_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    """Preview this week's Top 5 (admins only)"""
+    if update.message.from_user.id not in ADMIN_IDS:
+        await update.message.reply_text("❗ You are not authorized to use admin commands.")
+        return
+    from weekly_top import get_weekly_top, build_weekly_top_message
+    posts = await AsyncDBWrapper.run_sync(get_weekly_top)
+    if not posts:
+        await update.message.reply_text(
+            "🏆 No confessions with comments, likes or poll votes in the last 7 days yet."
+        )
+        return
+    await update.message.reply_text(
+        build_weekly_top_message(posts, CHANNEL_ID)
+        + "\n\n<i>Preview. This is posted to the channel automatically every week.</i>",
+        parse_mode="HTML",
+        disable_web_page_preview=True,
+        reply_markup=InlineKeyboardMarkup([[
+            InlineKeyboardButton("📢 Post to channel now", callback_data="top5_post", style="primary")
+        ]]),
+    )
+
+async def top5_post_callback(update: Update, context: ContextTypes.DEFAULT_TYPE):
+    query = update.callback_query
+    if query.from_user.id not in ADMIN_IDS:
+        await query.answer("Admins only.")
+        return
+    await query.answer()
+    from weekly_top import post_weekly_top
+    try:
+        count = await post_weekly_top(context.bot, CHANNEL_ID)
+    except Exception as e:
+        logger.error(f"Failed to post weekly top: {e}")
+        await query.edit_message_reply_markup(reply_markup=None)
+        await context.bot.send_message(chat_id=query.message.chat_id, text=f"❗ Could not post to the channel: {e}")
+        return
+    await query.edit_message_reply_markup(reply_markup=None)
+    await context.bot.send_message(
+        chat_id=query.message.chat_id,
+        text=f"✅ Posted the Top {count} to the channel." if count else "🏆 Nothing to post yet.",
+    )
 
 async def stats_command(update: Update, context: ContextTypes.DEFAULT_TYPE):
     """Handle /stats command for administrators"""
@@ -8575,7 +8936,7 @@ async def search_user_by_id_callback(update: Update, context: ContextTypes.DEFAU
         "Example: `123456789`\n\n"
         "Type the user ID or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8599,7 +8960,7 @@ async def search_user_by_username_callback(update: Update, context: ContextTypes
         "Example: `john` or `john_doe`\n\n"
         "Type the username or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8623,7 +8984,7 @@ async def search_user_by_letter_callback(update: Update, context: ContextTypes.D
         "Example: `A` or `J` or `م`\n\n"
         "Type the letter or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -8648,7 +9009,7 @@ async def search_user_general_callback(update: Update, context: ContextTypes.DEF
         "Example: `alice`, `smith`, `أحمد`\n\n"
         "Type the search term or use the cancel button to return\\.",
         reply_markup=InlineKeyboardMarkup([[
-            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user")
+            InlineKeyboardButton("🚫 Cancel", callback_data="admin_search_user", style="danger")
         ]]),
         parse_mode="MarkdownV2"
     )
@@ -9484,7 +9845,7 @@ Are you sure you want to proceed?"""
         keyboard = [
             [
                 InlineKeyboardButton("🗑️ Yes, Delete Permanently", callback_data=f"confirm_delete_post_{post_id}"),
-                InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports")
+                InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports", style="danger")
             ]
         ]
         reply_markup = InlineKeyboardMarkup(keyboard)
@@ -9538,7 +9899,7 @@ Are you sure you want to proceed?"""
     keyboard = [
         [
             InlineKeyboardButton("🗑️ Yes, Delete Permanently", callback_data=f"confirm_delete_comment_{comment_id}"),
-            InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports")
+            InlineKeyboardButton("❌ Cancel", callback_data="admin_view_reports", style="danger")
         ]
     ]
     reply_markup = InlineKeyboardMarkup(keyboard)
@@ -10601,6 +10962,10 @@ def main():
     
     # Initialize database
     init_db()
+    from polls import init_poll_tables
+    from weekly_top import init_weekly_top_table
+    init_poll_tables()
+    init_weekly_top_table()
     
     # Run database migrations
     logger.info("Running database migrations...")
@@ -10644,6 +11009,7 @@ def main():
         .token(BOT_TOKEN)
         .request(request)
         .concurrent_updates(256)
+        .post_init(start_background_tasks)
         .build()
     )
     
@@ -10664,6 +11030,7 @@ def main():
     application.add_handler(CommandHandler("unblock", handle_telegram_errors(unblock_command)))
     application.add_handler(CommandHandler("blocked", handle_telegram_errors(blocked_command)))
     application.add_handler(CommandHandler("broadcast", handle_telegram_errors(broadcast_command)))
+    application.add_handler(CommandHandler("top5", handle_telegram_errors(top5_command)))
     # Add media handlers before text handler (more specific handlers first)
     application.add_handler(MessageHandler(filters.PHOTO, handle_telegram_errors(handle_menu_choice)))
     application.add_handler(MessageHandler(filters.VIDEO, handle_telegram_errors(handle_menu_choice)))
@@ -10680,6 +11047,9 @@ def main():
     
     # Add ranking callback handler BEFORE the general callback handler
     application.add_handler(CallbackQueryHandler(enhanced_ranking_callback_handler, pattern=r"^(enhanced_|leaderboard_|ranking_|achievement_|missing_achievements|rank_)"))
+    from polls import handle_poll_vote
+    application.add_handler(CallbackQueryHandler(handle_telegram_errors(handle_poll_vote), pattern=r"^pollv_"))
+    application.add_handler(CallbackQueryHandler(handle_telegram_errors(top5_post_callback), pattern=r"^top5_post$"))
     application.add_handler(CallbackQueryHandler(handle_telegram_errors(callback_handler)))
     
     # Log bot startup

@@ -44,7 +44,7 @@ async def handle_admin_delete_comment(update, context):
     confirm_keyboard = [
         [
             InlineKeyboardButton("🔄 Yes, Replace Content", callback_data=f"confirm_delete_comment_{comment_id}"),
-            InlineKeyboardButton("❌ Cancel", callback_data=f"cancel_delete_comment_{comment_id}")
+            InlineKeyboardButton("❌ Cancel", callback_data=f"cancel_delete_comment_{comment_id}", style="danger")
         ]
     ]
     confirm_markup = InlineKeyboardMarkup(confirm_keyboard)
@@ -90,7 +90,7 @@ async def handle_admin_delete_post(update, context):
     confirm_keyboard = [
         [
             InlineKeyboardButton("🗑️ Yes, Delete", callback_data=f"confirm_delete_post_{post_id}"),
-            InlineKeyboardButton("❌ Cancel", callback_data=f"cancel_delete_post_{post_id}")
+            InlineKeyboardButton("❌ Cancel", callback_data=f"cancel_delete_post_{post_id}", style="danger")
         ]
     ]
     confirm_markup = InlineKeyboardMarkup(confirm_keyboard)

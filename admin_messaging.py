@@ -535,7 +535,7 @@ async def send_admin_reply_to_user(context, message_id, admin_id, reply):
 {escape_markdown_text(reply)}
 
 This is an anonymous reply from the administration team\\.
-If you need to respond, use "📞 Contact Admin" again\\.
+If you need to respond, use "⍰ Contact Admin" again\\.
 """,
             parse_mode="MarkdownV2"
         )
